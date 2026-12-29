@@ -1,0 +1,2004 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import express from 'express';
+import bcrypt from 'bcryptjs';
+import {
+  createTransferRecipient,
+  initiateTransfer,
+  initializeTransaction,
+  isValidWebhookSignature,
+  listBanks,
+  paystackConfigured,
+  verifyTransaction,
+  verifyTransfer,
+} from './paystack.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+
+const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, 'catalog.json'), 'utf8'));
+const CITY_MAP = Object.fromEntries(catalog.cities.map((city) => [city.id, city]));
+const STORE_MAP = Object.fromEntries(catalog.stores.map((store) => [store.id, store]));
+const PRODUCT_MAP = Object.fromEntries(catalog.products.map((product) => [product.id, product]));
+
+const PLATFORM_PAYOUT = { provider: 'OPAY', accountNumber: '7048114243' };
+const RATES = {
+  producerItems: 0.82,
+  creatorItems: 0.04,
+  platformItems: 0.14,
+  transporterDelivery: 0.85,
+  platformDelivery: 0.15,
+};
+const BULKY_SURCHARGE = 2500;
+const EXPRESS_MULTIPLIER = 1.6;
+const FRAGILE_FEE = 500;
+const SHIPMENT_SIZES = {
+  small: { label: 'Small', price: 2500 },
+  medium: { label: 'Medium', price: 4500 },
+  large: { label: 'Large', price: 7500 },
+  bulky: { label: 'Bulky', price: 15000 },
+};
+
+const SESSION_COOKIE = 'fastfast_session';
+const SESSION_DAYS = 30;
+const isProduction = process.env.NODE_ENV === 'production';
+
+/* -------------------------------------------------------------------------- */
+/* Database                                                                    */
+/* -------------------------------------------------------------------------- */
+
+const dataDir = process.env.DATA_DIR || path.join(rootDir, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = process.env.DATABASE_PATH || path.join(dataDir, 'fastfast.db');
+const db = new DatabaseSync(dbPath);
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS vendor_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    store_id TEXT NOT NULL UNIQUE,
+    store_name TEXT NOT NULL,
+    city_id TEXT,
+    bank_code TEXT NOT NULL,
+    bank_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    recipient_code TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS rider_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    city_id TEXT NOT NULL,
+    bike_number TEXT NOT NULL,
+    bank_code TEXT NOT NULL,
+    bank_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    recipient_code TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    speed TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    payment_status TEXT NOT NULL DEFAULT 'pending',
+    paystack_reference TEXT UNIQUE,
+    paid_at TEXT,
+    fulfillment_status TEXT NOT NULL,
+    rider_user_id INTEGER REFERENCES users(id),
+    has_products INTEGER NOT NULL DEFAULT 0,
+    has_shipments INTEGER NOT NULL DEFAULT 0,
+    customer_json TEXT NOT NULL,
+    lines_json TEXT NOT NULL,
+    totals_json TEXT NOT NULL,
+    shares_json TEXT NOT NULL,
+    delivery_code TEXT NOT NULL,
+    eta_label TEXT NOT NULL,
+    accepted_at TEXT,
+    picked_up_at TEXT,
+    delivered_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS order_stores (
+    order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    store_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'preparing', 'ready')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (order_id, store_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS ledger_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_key TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    party_type TEXT NOT NULL CHECK (party_type IN ('producer', 'creator', 'transporter', 'platform')),
+    party_user_id INTEGER REFERENCES users(id),
+    store_id TEXT,
+    amount INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('available', 'processing', 'paid', 'manual', 'creator', 'platform')),
+    note TEXT,
+    transfer_code TEXT,
+    transfer_reference TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    paid_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_orders_rider ON orders(rider_user_id);
+  CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(fulfillment_status);
+  CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(party_user_id);
+  CREATE INDEX IF NOT EXISTS idx_ledger_status ON ledger_entries(status);
+`);
+
+const now = () => new Date().toISOString();
+const parseJson = (value, fallback = null) => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+};
+const roundTo50 = (value) => Math.round(value / 50) * 50;
+
+/* -------------------------------------------------------------------------- */
+/* Seed accounts                                                               */
+/* -------------------------------------------------------------------------- */
+
+const DEMO_VENDOR_EMAIL = 'vendor@fastfast.ng';
+const DEMO_RIDER_EMAIL = 'rider@fastfast.ng';
+const DEMO_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@fastfast.ng').trim().toLowerCase();
+const DEMO_VENDOR_PASSWORD = process.env.DEMO_VENDOR_PASSWORD || 'FastFastVendor2026!';
+const DEMO_RIDER_PASSWORD = process.env.DEMO_RIDER_PASSWORD || 'FastFastRider2026!';
+
+function seedAccounts() {
+  const adminPassword =
+    process.env.ADMIN_PASSWORD ||
+    (isProduction ? crypto.randomBytes(14).toString('base64url') : 'FastFastAdmin2026!');
+  const seedDemo = process.env.SEED_DEMO_ACCOUNTS !== 'false';
+
+  const admin = db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1').get('admin');
+  if (!admin) {
+    db.prepare(
+      'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      DEMO_ADMIN_EMAIL,
+      bcrypt.hashSync(adminPassword, 10),
+      'FASTFAST Admin',
+      '08000000000',
+      'admin',
+      'active',
+      now(),
+    );
+    if (!process.env.ADMIN_PASSWORD) {
+      console.log(`[seed] Admin login: ${DEMO_ADMIN_EMAIL} / ${adminPassword}`);
+      if (isProduction) console.log('[seed] Set ADMIN_PASSWORD to choose your own admin password.');
+    }
+  }
+
+  if (!seedDemo) return;
+
+  const vendor = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO_VENDOR_EMAIL);
+  if (!vendor) {
+    const result = db
+      .prepare(
+        'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        DEMO_VENDOR_EMAIL,
+        bcrypt.hashSync(DEMO_VENDOR_PASSWORD, 10),
+        'Mama Cass Demo Vendor',
+        '08030000001',
+        'vendor',
+        'active',
+        now(),
+      );
+    const store = STORE_MAP['mama-cass'];
+    db.prepare(
+      `INSERT INTO vendor_profiles
+        (user_id, store_id, store_name, city_id, bank_code, bank_name, account_number, account_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      Number(result.lastInsertRowid),
+      'mama-cass',
+      store?.name || 'Mama Cass',
+      'lagos',
+      '058',
+      'Guaranty Trust Bank',
+      '0123456789',
+      'FASTFAST Demo Vendor',
+      now(),
+    );
+    console.log(`[seed] Demo vendor login: ${DEMO_VENDOR_EMAIL} / ${DEMO_VENDOR_PASSWORD}`);
+  }
+
+  const rider = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO_RIDER_EMAIL);
+  if (!rider) {
+    const result = db
+      .prepare(
+        'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        DEMO_RIDER_EMAIL,
+        bcrypt.hashSync(DEMO_RIDER_PASSWORD, 10),
+        'Tunde Demo Rider',
+        '08030000002',
+        'rider',
+        'active',
+        now(),
+      );
+    db.prepare(
+      `INSERT INTO rider_profiles
+        (user_id, city_id, bike_number, bank_code, bank_name, account_number, account_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      Number(result.lastInsertRowid),
+      'lagos',
+      'LAG-482-QR',
+      '058',
+      'Guaranty Trust Bank',
+      '0123456789',
+      'FASTFAST Demo Rider',
+      now(),
+    );
+    console.log(`[seed] Demo rider login: ${DEMO_RIDER_EMAIL} / ${DEMO_RIDER_PASSWORD}`);
+  }
+}
+
+seedAccounts();
+
+/* -------------------------------------------------------------------------- */
+/* Small helpers                                                               */
+/* -------------------------------------------------------------------------- */
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const asyncRoute = (handler) => (req, res, next) => {
+  Promise.resolve(handler(req, res, next)).catch(next);
+};
+
+function cleanText(value, { field, min = 1, max = 200, optional = false }) {
+  if (optional && (value === undefined || value === null || String(value).trim() === '')) return undefined;
+  const text = String(value ?? '').trim();
+  if (text.length < min || text.length > max) {
+    throw new HttpError(400, `${field} is not valid.`);
+  }
+  return text;
+}
+
+function cleanEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpError(400, 'Enter a valid email address.');
+  }
+  return email;
+}
+
+function optionalEmail(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return undefined;
+  return cleanEmail(value);
+}
+
+function cleanNigerianPhone(value) {
+  const phone = String(value ?? '').trim().replace(/[\s-]/g, '');
+  if (!/^(?:\+?234|0)[789][01]\d{8}$/.test(phone)) {
+    throw new HttpError(400, 'Enter a valid Nigerian phone number, for example 0803 000 0000.');
+  }
+  return phone;
+}
+
+function cleanLoosePhone(value, field = 'Phone number') {
+  const phone = String(value ?? '').trim().replace(/[\s-]/g, '');
+  if (!/^[+0-9]{7,20}$/.test(phone)) throw new HttpError(400, `${field} is not valid.`);
+  return phone;
+}
+
+function cleanPassword(value) {
+  const password = String(value ?? '');
+  if (password.length < 8 || password.length > 200) {
+    throw new HttpError(400, 'Password must be at least 8 characters.');
+  }
+  return password;
+}
+
+function cleanBankDetails(body) {
+  const bankCode = String(body.bankCode ?? '').trim();
+  if (!/^\d{3,6}$/.test(bankCode)) throw new HttpError(400, 'Choose your bank.');
+  const bankName = cleanText(body.bankName, { field: 'Bank name', min: 2, max: 100 });
+  const accountNumber = String(body.accountNumber ?? '').trim();
+  if (!/^\d{10}$/.test(accountNumber)) {
+    throw new HttpError(400, 'Account number must be 10 digits.');
+  }
+  const accountName = cleanText(body.accountName, { field: 'Account name', min: 2, max: 120 });
+  return { bankCode, bankName, accountNumber, accountName };
+}
+
+function publicBaseUrl(req) {
+  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  const origin = req.get('origin');
+  if (origin && /^https?:\/\//.test(origin)) return origin;
+  const host = req.get('host');
+  const local = !host || host.startsWith('localhost') || host.startsWith('127.0.0.1');
+  const protocol = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || (local ? 'http' : 'https');
+  return `${protocol}://${host}`;
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const cookies = {};
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index === -1) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (key) {
+      try {
+        cookies[key] = decodeURIComponent(value);
+      } catch {
+        cookies[key] = value;
+      }
+    }
+  }
+  return cookies;
+}
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+function createSession(req, res, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+    hashToken(token),
+    userId,
+    expires.toISOString(),
+    now(),
+  );
+  const secure = req.secure || process.env.COOKIE_SECURE === 'true';
+  const parts = [
+    `${SESSION_COOKIE}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${SESSION_DAYS * 24 * 60 * 60}`,
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSession(req, res) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function getSessionUser(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const row = db
+    .prepare(
+      `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`,
+    )
+    .get(hashToken(token), now());
+  return row || null;
+}
+
+function userProfile(row) {
+  const base = {
+    id: row.id,
+    email: row.email,
+    fullName: row.full_name,
+    phone: row.phone,
+    role: row.role,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+  if (row.role === 'vendor') {
+    const profile = db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        storeId: profile.store_id,
+        storeName: profile.store_name,
+        cityId: profile.city_id,
+        bankName: profile.bank_name,
+        bankCode: profile.bank_code,
+        accountLast4: profile.account_number.slice(-4),
+        payoutReady: Boolean(profile.recipient_code),
+      });
+    }
+  }
+  if (row.role === 'rider') {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        cityId: profile.city_id,
+        bikeNumber: profile.bike_number,
+        bankName: profile.bank_name,
+        bankCode: profile.bank_code,
+        accountLast4: profile.account_number.slice(-4),
+        payoutReady: Boolean(profile.recipient_code),
+      });
+    }
+  }
+  return base;
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    const user = req.user;
+    if (!user) return res.status(401).json({ error: 'Please log in to continue.' });
+    if (!roles.includes(user.role)) return res.status(403).json({ error: 'You do not have access to this page.' });
+    if (user.status !== 'active') {
+      return res.status(403).json({ error: 'This account is not active yet.' });
+    }
+    return next();
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Order pricing and formatting                                                */
+/* -------------------------------------------------------------------------- */
+
+function productDeliveryFee(city, bulkyCount, speed, hasProducts) {
+  if (!hasProducts) return 0;
+  const standard = city.baseFee + bulkyCount * BULKY_SURCHARGE;
+  return speed === 'express' ? roundTo50(standard * EXPRESS_MULTIPLIER) : standard;
+}
+
+function quoteShipment(sizeId, express, fragile) {
+  const size = SHIPMENT_SIZES[sizeId];
+  let price = size.price;
+  if (express) price = roundTo50(price * EXPRESS_MULTIPLIER);
+  if (fragile) price += FRAGILE_FEE;
+  return price;
+}
+
+function etaLabelFor(hasProducts, speed, anyShipmentExpress) {
+  if (hasProducts) return speed === 'express' ? 'Today within 2 hours' : 'Today by 8:00 PM';
+  return anyShipmentExpress ? 'Pickup within 30 minutes' : 'Pickup within 60 minutes';
+}
+
+function sharesFromLines(lines) {
+  const cityGroups = new Map();
+  let itemsSubtotal = 0;
+  for (const line of lines) {
+    if (line.kind === 'product') {
+      itemsSubtotal += line.price * line.qty;
+      cityGroups.set(line.storeId, (cityGroups.get(line.storeId) || 0) + line.price * line.qty);
+    }
+  }
+  const storeShares = [];
+  let producer = 0;
+  let creator = 0;
+  for (const [storeId, subtotal] of cityGroups) {
+    const producerShare = Math.round(subtotal * RATES.producerItems);
+    const creatorShare = Math.round(subtotal * RATES.creatorItems);
+    producer += producerShare;
+    creator += creatorShare;
+    storeShares.push({ storeId, subtotal, producerShare, creatorShare });
+  }
+  const platformItems = itemsSubtotal - producer - creator;
+  const deliveryPool = lines.reduce((sum, line) => {
+    if (line.kind === 'shipment') return sum + line.price * line.qty;
+    return sum;
+  }, 0);
+  return {
+    itemsSubtotal,
+    storeShares,
+    producer,
+    creator,
+    platformItems,
+    riderDeliveryPoolFromShipments: deliveryPool,
+  };
+}
+
+function buildOrderDraft(body) {
+  const city = CITY_MAP[body?.cityId];
+  if (!city) throw new HttpError(400, 'Choose a city we deliver in.');
+
+  const speed = body.speed === 'express' ? 'express' : 'standard';
+  const paymentMethod = ['transfer', 'card', 'cod'].includes(body.paymentMethod)
+    ? body.paymentMethod
+    : null;
+  if (!paymentMethod) throw new HttpError(400, 'Choose a payment method.');
+
+  const rawCustomer = body.customer || {};
+  const customer = {
+    fullName: cleanText(rawCustomer.fullName, { field: 'Full name', min: 2, max: 100 }),
+    phone: cleanNigerianPhone(rawCustomer.phone),
+    email: optionalEmail(rawCustomer.email),
+    address: '',
+    area: '',
+    landmark: cleanText(rawCustomer.landmark, { field: 'Landmark', min: 1, max: 200, optional: true }),
+    notes: cleanText(rawCustomer.notes, { field: 'Delivery note', min: 1, max: 500, optional: true }),
+  };
+
+  if (!Array.isArray(body.lines) || body.lines.length === 0) {
+    throw new HttpError(400, 'Your basket is empty.');
+  }
+  if (body.lines.length > 40) throw new HttpError(400, 'This basket has too many items.');
+
+  const lines = [];
+  let bulkyCount = 0;
+  let hasProducts = false;
+  let hasShipments = false;
+  let anyShipmentExpress = false;
+
+  body.lines.forEach((raw, index) => {
+    const kind = raw?.kind || (raw?.productId ? 'product' : raw?.shipment ? 'shipment' : '');
+    if (kind === 'product') {
+      const product = PRODUCT_MAP[raw.productId];
+      if (!product) throw new HttpError(400, 'One item in your basket is not available.');
+      const store = STORE_MAP[product.storeId];
+      if (!store || !store.cities.includes(city.id)) {
+        throw new HttpError(400, `${store?.name || 'This store'} does not deliver to ${city.name}.`);
+      }
+      const qty = Number(raw.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
+        throw new HttpError(400, `Choose a quantity between 1 and 20 for ${product.name}.`);
+      }
+      lines.push({
+        id: `p-${product.id}`,
+        kind: 'product',
+        productId: product.id,
+        name: product.name,
+        subtitle: store.name,
+        price: product.price,
+        qty,
+        image: product.image,
+        storeId: product.storeId,
+        category: product.category,
+        bulky: product.bulky ? true : undefined,
+      });
+      if (product.bulky) bulkyCount += qty;
+      hasProducts = true;
+      return;
+    }
+
+    if (kind === 'shipment') {
+      const s = raw.shipment || {};
+      if (s.cityId && s.cityId !== city.id) {
+        throw new HttpError(400, `Courier jobs must be in ${city.name}.`);
+      }
+      if (!SHIPMENT_SIZES[s.sizeId]) throw new HttpError(400, 'Choose a parcel size.');
+      const express = Boolean(s.express);
+      const fragile = Boolean(s.fragile);
+      const shipment = {
+        cityId: city.id,
+        pickupAddress: cleanText(s.pickupAddress, { field: 'Pickup address', min: 4, max: 250 }),
+        dropoffAddress: cleanText(s.dropoffAddress, { field: 'Drop-off address', min: 4, max: 250 }),
+        receiverName: cleanText(s.receiverName, { field: 'Receiver name', min: 2, max: 100 }),
+        receiverPhone: cleanLoosePhone(s.receiverPhone, 'Receiver phone'),
+        sizeId: s.sizeId,
+        express,
+        fragile,
+        note: cleanText(s.note, { field: 'Note for the rider', min: 1, max: 300, optional: true }),
+      };
+      const price = quoteShipment(shipment.sizeId, express, fragile);
+      const label = SHIPMENT_SIZES[s.sizeId].label;
+      lines.push({
+        id: `s-${index}-${crypto.randomInt(1000, 9999)}`,
+        kind: 'shipment',
+        name: `${label} courier job${fragile ? ' · Fragile' : ''}`,
+        subtitle: `${shipment.pickupAddress} → ${shipment.dropoffAddress}`,
+        price,
+        qty: 1,
+        category: 'groceries',
+        shipment,
+      });
+      if (express) anyShipmentExpress = true;
+      hasShipments = true;
+      return;
+    }
+
+    throw new HttpError(400, 'One item in your basket is not valid.');
+  });
+
+  if (hasProducts) {
+    customer.address = cleanText(rawCustomer.address, { field: 'Street address', min: 5, max: 300 });
+    const area = cleanText(rawCustomer.area, { field: 'Area', min: 1, max: 100 });
+    if (!city.areas.includes(area)) throw new HttpError(400, 'Choose an area we deliver to in your city.');
+    customer.area = area;
+  }
+
+  const productDelivery = productDeliveryFee(city, bulkyCount, speed, hasProducts);
+  const shipmentSubtotal = lines.reduce(
+    (sum, line) => (line.kind === 'shipment' ? sum + line.price * line.qty : sum),
+    0,
+  );
+  const { itemsSubtotal, storeShares, producer, creator } = sharesFromLines(lines);
+  const deliveryPool = productDelivery + shipmentSubtotal;
+  const transporter = Math.round(deliveryPool * RATES.transporterDelivery);
+  const platformDelivery = deliveryPool - transporter;
+  const platformItems = itemsSubtotal - producer - creator;
+  const shares = { producer, creator, transporter, platform: platformItems + platformDelivery };
+  const totals = {
+    itemsSubtotal,
+    shipmentSubtotal,
+    productDeliveryFee: productDelivery,
+    total: itemsSubtotal + deliveryPool,
+    productCount: lines.reduce((sum, line) => (line.kind === 'product' ? sum + line.qty : sum), 0),
+    bulkyCount,
+    hasProducts,
+    hasShipments,
+    shares,
+  };
+
+  return {
+    city,
+    speed,
+    paymentMethod,
+    customer,
+    lines,
+    totals,
+    shares,
+    storeShares,
+    hasProducts,
+    hasShipments,
+    etaLabel: etaLabelFor(hasProducts, speed, anyShipmentExpress),
+  };
+}
+
+function newOrderId() {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const stamp = Date.now().toString(36).toUpperCase().slice(-5);
+    const id = `FF-${stamp}${crypto.randomInt(10, 100)}`;
+    if (!db.prepare('SELECT 1 FROM orders WHERE id = ?').get(id)) return id;
+  }
+  return `FF-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+}
+
+function getOrderRow(orderId) {
+  return db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+}
+
+function getRiderForOrder(order) {
+  if (!order.rider_user_id) return null;
+  const row = db
+    .prepare(
+      `SELECT u.full_name, u.phone, rp.bike_number
+       FROM users u LEFT JOIN rider_profiles rp ON rp.user_id = u.id
+       WHERE u.id = ?`,
+    )
+    .get(order.rider_user_id);
+  if (!row) return null;
+  return { name: row.full_name, phone: row.phone, bike: row.bike_number || 'Rider' };
+}
+
+function getOrderStores(orderId) {
+  return db
+    .prepare('SELECT store_id, status FROM order_stores WHERE order_id = ? ORDER BY store_id')
+    .all(orderId)
+    .map((row) => ({
+      storeId: row.store_id,
+      storeName: STORE_MAP[row.store_id]?.name || row.store_id,
+      status: row.status,
+    }));
+}
+
+function orderForCustomer(order, includeSecret = 0) {
+  const totals = parseJson(order.totals_json);
+  const result = {
+    id: order.id,
+    createdAt: order.created_at,
+    updatedAt: order.updated_at,
+    cityId: order.city_id,
+    speed: order.speed,
+    paymentMethod: order.payment_method,
+    paymentStatus: order.payment_status,
+    status: order.fulfillment_status,
+    etaLabel: order.eta_label,
+    hasProducts: Boolean(order.has_products),
+    hasShipments: Boolean(order.has_shipments),
+    customer: parseJson(order.customer_json),
+    lines: parseJson(order.lines_json, []),
+    totals,
+    shares: totals?.shares || parseJson(order.shares_json),
+    rider: getRiderForOrder(order),
+    stores: getOrderStores(order.id),
+    paidAt: order.paid_at,
+    acceptedAt: order.accepted_at,
+    pickedUpAt: order.picked_up_at,
+    deliveredAt: order.delivered_at,
+  };
+  if (includeSecret) result.deliveryCode = order.delivery_code;
+  else delete result.deliveryCode;
+  return result;
+}
+
+function orderForVendor(order, storeId, storeStatus) {
+  const allLines = parseJson(order.lines_json, []);
+  const lines = allLines.filter((line) => line.kind === 'product' && line.storeId === storeId);
+  const itemsSubtotal = lines.reduce((sum, line) => sum + line.price * line.qty, 0);
+  const totals = parseJson(order.totals_json);
+  return {
+    id: order.id,
+    createdAt: order.created_at,
+    status: order.fulfillment_status,
+    storeStatus,
+    paymentStatus: order.payment_status,
+    paymentMethod: order.payment_method,
+    cityId: order.city_id,
+    speed: order.speed,
+    etaLabel: order.eta_label,
+    customer: parseJson(order.customer_json),
+    lines,
+    itemsSubtotal,
+    producerShare: Math.round(itemsSubtotal * RATES.producerItems),
+    orderTotal: totals?.total || 0,
+    rider: order.rider_user_id ? getRiderForOrder(order) : null,
+    pickedUpAt: order.picked_up_at,
+    deliveredAt: order.delivered_at,
+  };
+}
+
+function jobForRider(order) {
+  const totals = parseJson(order.totals_json);
+  const customer = parseJson(order.customer_json);
+  const lines = parseJson(order.lines_json, []);
+  const collectsCash = order.payment_method === 'cod' && order.payment_status === 'cod';
+  return {
+    id: order.id,
+    createdAt: order.created_at,
+    status: order.fulfillment_status,
+    paymentStatus: order.payment_status,
+    paymentMethod: order.payment_method,
+    cityId: order.city_id,
+    cityName: CITY_MAP[order.city_id]?.name || order.city_id,
+    speed: order.speed,
+    etaLabel: order.eta_label,
+    customer: {
+      fullName: customer.fullName,
+      phone: customer.phone,
+      address: customer.address,
+      area: customer.area,
+      landmark: customer.landmark,
+      notes: customer.notes,
+    },
+    stores: getOrderStores(order.id),
+    lines,
+    totals,
+    shares: totals?.shares || parseJson(order.shares_json),
+    earnings: (totals?.shares?.transporter ?? 0),
+    collectsCash,
+    cashAmount: collectsCash ? totals.total : 0,
+    acceptedAt: order.accepted_at,
+    pickedUpAt: order.picked_up_at,
+    deliveredAt: order.delivered_at,
+  };
+}
+
+function ledgerEntryForOrder(entry) {
+  const order = getOrderRow(entry.order_id);
+  const totals = order ? parseJson(order.totals_json) : null;
+  return {
+    id: entry.id,
+    orderId: entry.order_id,
+    partyType: entry.party_type,
+    partyUserId: entry.party_user_id,
+    storeId: entry.store_id,
+    amount: entry.amount,
+    status: entry.status,
+    note: entry.note,
+    createdAt: entry.created_at,
+    updatedAt: entry.updated_at,
+    paidAt: entry.paid_at,
+    orderTotal: totals?.total || 0,
+  };
+}
+
+function balanceFromEntries(entries) {
+  const sum = (status) =>
+    entries.filter((entry) => entry.status === status).reduce((total, entry) => total + entry.amount, 0);
+  return {
+    available: sum('available'),
+    processing: sum('processing'),
+    paid: sum('paid'),
+    manual: sum('manual'),
+  };
+}
+
+function ledgerForUser(userId, partyType) {
+  return db
+    .prepare(
+      `SELECT le.*, o.payment_method, o.payment_status AS order_payment_status
+       FROM ledger_entries le JOIN orders o ON o.id = le.order_id
+       WHERE le.party_user_id = ? AND le.party_type = ?
+       ORDER BY le.id DESC`,
+    )
+    .all(userId, partyType)
+    .map((entry) => ({
+      ...ledgerEntryForOrder(entry),
+      paymentMethod: entry.payment_method,
+      orderPaymentStatus: entry.order_payment_status,
+    }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Payment state changes                                                       */
+/* -------------------------------------------------------------------------- */
+
+function markOrderPaid(orderId, reference) {
+  const order = getOrderRow(orderId);
+  if (!order) return null;
+  if (order.payment_status === 'paid') return order;
+  if (order.payment_status === 'cod' || order.fulfillment_status === 'cancelled') return order;
+  const nextFulfillment =
+    order.fulfillment_status === 'pending_payment'
+      ? order.has_products
+        ? 'awaiting_vendor'
+        : 'ready_for_pickup'
+      : order.fulfillment_status;
+  db.prepare(
+    `UPDATE orders SET payment_status = 'paid', paid_at = ?, paystack_reference = COALESCE(?, paystack_reference),
+       fulfillment_status = ?, updated_at = ? WHERE id = ?`,
+  ).run(now(), reference || null, nextFulfillment, now(), orderId);
+  return getOrderRow(orderId);
+}
+
+function insertLedgerEntry({ key, orderId, partyType, partyUserId = null, storeId = null, amount, status, note }) {
+  if (!amount || amount <= 0) return;
+  const stamp = now();
+  db.prepare(
+    `INSERT OR IGNORE INTO ledger_entries
+      (entry_key, order_id, party_type, party_user_id, store_id, amount, status, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(key, orderId, partyType, partyUserId, storeId, amount, status, note || null, stamp, stamp);
+}
+
+function settleOrder(order) {
+  const lines = parseJson(order.lines_json, []);
+  const totals = parseJson(order.totals_json);
+  const shares = totals?.shares;
+  if (!shares) return;
+  const onlinePaid = order.payment_status === 'paid';
+  const { storeShares } = sharesFromLines(lines);
+
+  for (const group of storeShares) {
+    const vendor = db.prepare('SELECT user_id FROM vendor_profiles WHERE store_id = ?').get(group.storeId);
+    let status;
+    let note;
+    if (!onlinePaid) {
+      status = 'manual';
+      note = 'Cash on delivery order. Settle this share outside Paystack.';
+    } else if (!vendor) {
+      status = 'manual';
+      note = 'Store has no vendor account yet. Hold this share until the store is claimed.';
+    } else {
+      status = 'available';
+      note = `Producer share for ${STORE_MAP[group.storeId]?.name || group.storeId}.`;
+    }
+    insertLedgerEntry({
+      key: `order:${order.id}:producer:${group.storeId}`,
+      orderId: order.id,
+      partyType: 'producer',
+      partyUserId: vendor?.user_id ?? null,
+      storeId: group.storeId,
+      amount: group.producerShare,
+      status,
+      note,
+    });
+  }
+
+  insertLedgerEntry({
+    key: `order:${order.id}:creator`,
+    orderId: order.id,
+    partyType: 'creator',
+    amount: shares.creator,
+    status: 'creator',
+    note: 'Creator pool: 4% of item sales.',
+  });
+
+  if (order.rider_user_id && shares.transporter > 0) {
+    insertLedgerEntry({
+      key: `order:${order.id}:transporter`,
+      orderId: order.id,
+      partyType: 'transporter',
+      partyUserId: order.rider_user_id,
+      amount: shares.transporter,
+      status: onlinePaid ? 'available' : 'manual',
+      note: onlinePaid
+        ? 'Rider share of delivery fees.'
+        : 'Cash on delivery order. The rider collected cash; settle outside Paystack.',
+    });
+  } else if (shares.transporter > 0) {
+    insertLedgerEntry({
+      key: `order:${order.id}:transporter`,
+      orderId: order.id,
+      partyType: 'transporter',
+      amount: shares.transporter,
+      status: 'manual',
+      note: 'No rider account linked.',
+    });
+  }
+
+  insertLedgerEntry({
+    key: `order:${order.id}:platform`,
+    orderId: order.id,
+    partyType: 'platform',
+    amount: shares.platform,
+    status: 'platform',
+    note: 'FASTFAST platform share: 14% of items and 15% of delivery fees.',
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Express app                                                                 */
+/* -------------------------------------------------------------------------- */
+
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+/* Paystack webhook must read the raw body before express.json(). */
+app.post(
+  '/api/payments/paystack/webhook',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  (req, res) => {
+    try {
+      const signature = req.get('x-paystack-signature');
+      if (!isValidWebhookSignature(req.body, signature)) {
+        return res.status(401).json({ error: 'Invalid signature.' });
+      }
+      const event = JSON.parse(req.body.toString('utf8'));
+      const data = event?.data || {};
+
+      if (event.event === 'charge.success') {
+        const order = db.prepare('SELECT * FROM orders WHERE paystack_reference = ?').get(data.reference);
+        if (order) {
+          const totals = parseJson(order.totals_json);
+          const expectedKobo = Math.round((totals?.total || 0) * 100);
+          if (
+            data.status === 'success' &&
+            data.reference === order.paystack_reference &&
+            Number(data.amount) >= expectedKobo &&
+            (!data.currency || data.currency === 'NGN')
+          ) {
+            markOrderPaid(order.id, data.reference);
+          }
+        }
+      }
+
+      if (
+        event.event === 'transfer.success' ||
+        event.event === 'transfer.failed' ||
+        event.event === 'transfer.reversed'
+      ) {
+        const entry = db
+          .prepare(
+            'SELECT * FROM ledger_entries WHERE transfer_code = ? OR transfer_reference = ? LIMIT 1',
+          )
+          .get(data.transfer_code || '', data.reference || '');
+        if (entry && entry.status === 'processing') {
+          const stamp = now();
+          if (event.event === 'transfer.success' || data.status === 'success') {
+            db.prepare(
+              "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, updated_at = ? WHERE id = ?",
+            ).run(stamp, 'Paid by Paystack transfer.', stamp, entry.id);
+          } else {
+            db.prepare(
+              `UPDATE ledger_entries SET status = 'available', transfer_code = NULL, transfer_reference = NULL,
+                 note = ?, updated_at = ? WHERE id = ?`,
+            ).run(
+              `Transfer ${event.event.split('.').pop()}: ${data.reason || data.status || 'failed'}. You can retry the payout.`,
+              stamp,
+              entry.id,
+            );
+          }
+        }
+      }
+
+      return res.json({ received: true });
+    } catch (error) {
+      console.error('[paystack webhook]', error);
+      return res.status(200).json({ received: true });
+    }
+  },
+);
+
+app.use(express.json({ limit: '1mb' }));
+
+app.use((req, _res, next) => {
+  req.user = getSessionUser(req);
+  next();
+});
+
+/* ------------------------------- Public API ------------------------------- */
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, name: 'FASTFAST', time: now() });
+});
+
+app.get('/api/config', (_req, res) => {
+  res.json({
+    appName: 'FASTFAST',
+    paystackConfigured: paystackConfigured(),
+    platformPayout: PLATFORM_PAYOUT,
+  });
+});
+
+app.get('/api/auth/stores', (_req, res) => {
+  const claimed = new Set(db.prepare('SELECT store_id FROM vendor_profiles').all().map((row) => row.store_id));
+  const stores = catalog.stores
+    .filter((store) => !claimed.has(store.id))
+    .map((store) => ({
+      id: store.id,
+      name: store.name,
+      kind: store.kind,
+      area: store.area,
+      tagline: store.tagline,
+      cities: store.cities,
+    }));
+  res.json({ stores });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  if (!req.user) return res.json({ user: null });
+  return res.json({ user: userProfile(req.user) });
+});
+
+app.post(
+  '/api/auth/login',
+  asyncRoute(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    const password = String(req.body?.password ?? '');
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      throw new HttpError(401, 'Email or password is not correct.');
+    }
+    if (user.status === 'pending') {
+      throw new HttpError(403, 'Your vendor account is still waiting for approval.');
+    }
+    if (user.status !== 'active') {
+      throw new HttpError(403, 'This account is suspended. Contact FASTFAST support.');
+    }
+    createSession(req, res, user.id);
+    res.json({ user: userProfile(user) });
+  }),
+);
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSession(req, res);
+  res.json({ ok: true });
+});
+
+app.post(
+  '/api/auth/register/vendor',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const storeId = cleanText(body.storeId, { field: 'Store', min: 1, max: 100 });
+    const store = STORE_MAP[storeId];
+    if (!store) throw new HttpError(400, 'Choose a store from the list.');
+    if (db.prepare('SELECT 1 FROM vendor_profiles WHERE store_id = ?').get(storeId)) {
+      throw new HttpError(409, 'This store already has a vendor account.');
+    }
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    const cityId = CITY_MAP[body.cityId] ? body.cityId : 'lagos';
+    const bank = cleanBankDetails(body);
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'vendor', 'pending', stamp);
+      const userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO vendor_profiles
+          (user_id, store_id, store_name, city_id, bank_code, bank_name, account_number, account_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, storeId, store.name, cityId, bank.bankCode, bank.bankName, bank.accountNumber, bank.accountName, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      if (String(error?.message || '').includes('UNIQUE')) {
+        throw new HttpError(409, 'This store or email is already registered.');
+      }
+      throw error;
+    }
+
+    res.status(201).json({
+      message: 'Vendor account created. It is waiting for FASTFAST admin approval before you can log in.',
+      status: 'pending',
+    });
+  }),
+);
+
+app.post(
+  '/api/auth/register/rider',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    if (!CITY_MAP[body.cityId]) throw new HttpError(400, 'Choose your city.');
+    const bikeNumber = cleanText(body.bikeNumber, { field: 'Bike number', min: 3, max: 30 });
+    const bank = cleanBankDetails(body);
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+
+    let userId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'rider', 'active', stamp);
+      userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO rider_profiles
+          (user_id, city_id, bike_number, bank_code, bank_name, account_number, account_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, body.cityId, bikeNumber, bank.bankCode, bank.bankName, bank.accountNumber, bank.accountName, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    createSession(req, res, userId);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
+/* ------------------------------- Orders ----------------------------------- */
+
+app.post(
+  '/api/orders',
+  asyncRoute(async (req, res) => {
+    const draft = buildOrderDraft(req.body);
+    const paymentMethod = draft.paymentMethod;
+
+    if (paymentMethod !== 'cod') {
+      if (!paystackConfigured()) {
+        throw new HttpError(
+          503,
+          'Paystack is not connected on this server yet. Use pay on delivery for now, or add PAYSTACK_SECRET_KEY and restart the server.',
+        );
+      }
+      if (!draft.customer.email) {
+        throw new HttpError(400, 'Enter your email for online payment.');
+      }
+    }
+
+    const stamp = now();
+    const orderId = newOrderId();
+    const accessToken = crypto.randomBytes(24).toString('hex');
+    const deliveryCode = String(crypto.randomInt(1000, 10000));
+    const online = paymentMethod !== 'cod';
+    const paymentStatus = online ? 'pending' : 'cod';
+    const fulfillmentStatus = online
+      ? 'pending_payment'
+      : draft.hasProducts
+        ? 'awaiting_vendor'
+        : 'ready_for_pickup';
+    const reference = online
+      ? `ff_${orderId.toLowerCase()}_${crypto.randomBytes(6).toString('hex')}`
+      : null;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(
+        `INSERT INTO orders
+          (id, access_token, city_id, speed, payment_method, payment_status, paystack_reference,
+           fulfillment_status, has_products, has_shipments, customer_json, lines_json, totals_json,
+           shares_json, delivery_code, eta_label, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        orderId,
+        accessToken,
+        draft.city.id,
+        draft.speed,
+        paymentMethod,
+        paymentStatus,
+        reference,
+        fulfillmentStatus,
+        draft.hasProducts ? 1 : 0,
+        draft.hasShipments ? 1 : 0,
+        JSON.stringify(draft.customer),
+        JSON.stringify(draft.lines),
+        JSON.stringify(draft.totals),
+        JSON.stringify(draft.shares),
+        deliveryCode,
+        draft.etaLabel,
+        stamp,
+        stamp,
+      );
+      for (const group of draft.storeShares) {
+        db.prepare('INSERT INTO order_stores (order_id, store_id, status, updated_at) VALUES (?, ?, ?, ?)').run(
+          orderId,
+          group.storeId,
+          'new',
+          stamp,
+        );
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    if (paymentMethod === 'cod') {
+      const order = getOrderRow(orderId);
+      return res.status(201).json({
+        order: orderForCustomer(order, 1),
+        authorizationUrl: null,
+        accessToken,
+      });
+    }
+
+    try {
+      const callbackUrl = `${publicBaseUrl(req)}/api/payments/paystack/callback`;
+      const transaction = await initializeTransaction({
+        email: draft.customer.email,
+        amountKobo: draft.totals.total * 100,
+        reference,
+        callbackUrl,
+        metadata: { order_id: orderId, order_ids: [orderId] },
+      });
+      const order = getOrderRow(orderId);
+      return res.status(201).json({
+        order: orderForCustomer(order, 1),
+        authorizationUrl: transaction.authorization_url,
+        accessToken,
+      });
+    } catch (error) {
+      db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = ? WHERE id = ?").run(now(), orderId);
+      throw new HttpError(502, error.message || 'Could not start Paystack payment. Please try again.');
+    }
+  }),
+);
+
+app.get(
+  '/api/orders/:id',
+  asyncRoute(async (req, res) => {
+    const order = getOrderRow(req.params.id);
+    const token = String(req.query.t ?? '');
+    if (!order || !token || token !== order.access_token) {
+      throw new HttpError(404, 'Order not found. Check your order link.');
+    }
+    res.json({ order: orderForCustomer(order, 1) });
+  }),
+);
+
+app.post(
+  '/api/orders/:id/pay',
+  asyncRoute(async (req, res) => {
+    const order = getOrderRow(req.params.id);
+    const token = String(req.body?.token ?? '');
+    if (!order || !token || token !== order.access_token) {
+      throw new HttpError(404, 'Order not found.');
+    }
+    if (order.payment_status === 'paid' || order.payment_status === 'cod') {
+      throw new HttpError(409, 'This order is already confirmed for payment.');
+    }
+    if (order.fulfillment_status === 'cancelled') {
+      throw new HttpError(409, 'This order is cancelled.');
+    }
+    if (!paystackConfigured()) {
+      throw new HttpError(503, 'Paystack is not connected on this server yet.');
+    }
+    const customer = parseJson(order.customer_json);
+    if (!customer?.email) throw new HttpError(400, 'This order has no email. Place a new order and add your email.');
+    const totals = parseJson(order.totals_json);
+    const reference = `ff_${order.id.toLowerCase()}_${crypto.randomBytes(6).toString('hex')}`;
+    const callbackUrl = `${publicBaseUrl(req)}/api/payments/paystack/callback`;
+    try {
+      const transaction = await initializeTransaction({
+        email: customer.email,
+        amountKobo: totals.total * 100,
+        reference,
+        callbackUrl,
+        metadata: { order_id: order.id, order_ids: [order.id] },
+      });
+      db.prepare("UPDATE orders SET paystack_reference = ?, payment_status = 'pending', updated_at = ? WHERE id = ?").run(
+        reference,
+        now(),
+        order.id,
+      );
+      res.json({ authorizationUrl: transaction.authorization_url });
+    } catch (error) {
+      throw new HttpError(502, error.message || 'Could not start Paystack payment. Please try again.');
+    }
+  }),
+);
+
+app.get('/api/payments/paystack/callback', async (req, res) => {
+  const reference = String(req.query.reference || req.query.trxref || '');
+  const order = reference ? db.prepare('SELECT * FROM orders WHERE paystack_reference = ?').get(reference) : null;
+  const base = publicBaseUrl(req);
+  const redirectToOrder = (paid) => {
+    if (!order) return `${base}/orders`;
+    return `${base}/order/${encodeURIComponent(order.id)}?t=${encodeURIComponent(order.access_token)}&paid=${paid ? 1 : 0}`;
+  };
+
+  if (!order || !reference || !paystackConfigured()) {
+    return res.redirect(302, redirectToOrder(false));
+  }
+
+  try {
+    const transaction = await verifyTransaction(reference);
+    const totals = parseJson(order.totals_json);
+    const expectedKobo = Math.round((totals?.total || 0) * 100);
+    const ok =
+      transaction?.status === 'success' &&
+      transaction?.reference === reference &&
+      Number(transaction?.amount) >= expectedKobo &&
+      (!transaction?.currency || transaction.currency === 'NGN');
+    if (ok) markOrderPaid(order.id, reference);
+    else if (order.payment_status === 'pending') {
+      db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = ? WHERE id = ?").run(now(), order.id);
+    }
+    return res.redirect(302, redirectToOrder(ok));
+  } catch (error) {
+    console.error('[paystack callback]', error.message);
+    return res.redirect(302, redirectToOrder(false));
+  }
+});
+
+app.get('/api/paystack/banks', asyncRoute(async (_req, res) => {
+  const banks = await listBanks();
+  res.json({
+    banks: (banks || []).map((bank) => ({ name: bank.name, code: bank.code })),
+  });
+}));
+
+/* ------------------------------- Vendor API -------------------------------- */
+
+app.get(
+  '/api/vendor/orders',
+  requireRole('vendor'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Vendor profile not found.');
+    const rows = db
+      .prepare(
+        `SELECT o.*, os.status AS store_status
+         FROM order_stores os JOIN orders o ON o.id = os.order_id
+         WHERE os.store_id = ? AND o.payment_status IN ('paid', 'cod')
+         ORDER BY o.created_at DESC LIMIT 100`,
+      )
+      .all(profile.store_id);
+    res.json({ orders: rows.map((row) => orderForVendor(row, profile.store_id, row.store_status)) });
+  }),
+);
+
+app.post(
+  '/api/vendor/orders/:id/status',
+  requireRole('vendor'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Vendor profile not found.');
+    const nextStatus = req.body?.status;
+    if (!['preparing', 'ready'].includes(nextStatus)) {
+      throw new HttpError(400, 'Choose preparing or ready.');
+    }
+    const order = getOrderRow(req.params.id);
+    const orderStore = db
+      .prepare('SELECT * FROM order_stores WHERE order_id = ? AND store_id = ?')
+      .get(req.params.id, profile.store_id);
+    if (!order || !orderStore) throw new HttpError(404, 'Order not found for your store.');
+    if (!['paid', 'cod'].includes(order.payment_status)) {
+      throw new HttpError(409, 'This order is not paid yet.');
+    }
+    if (!['awaiting_vendor', 'preparing'].includes(order.fulfillment_status)) {
+      throw new HttpError(409, 'This order is already with a rider or completed.');
+    }
+    if (orderStore.status === 'ready' && nextStatus === 'preparing') {
+      throw new HttpError(409, 'This order is already marked ready for pickup.');
+    }
+
+    const stamp = now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!(orderStore.status === 'ready' && nextStatus === 'ready')) {
+        db.prepare('UPDATE order_stores SET status = ?, updated_at = ? WHERE order_id = ? AND store_id = ?').run(
+          nextStatus,
+          stamp,
+          order.id,
+          profile.store_id,
+        );
+      }
+      const pending = db
+        .prepare("SELECT COUNT(*) AS count FROM order_stores WHERE order_id = ? AND status != 'ready'")
+        .get(order.id).count;
+      const nextOrderStatus = pending > 0 ? 'preparing' : 'ready_for_pickup';
+      db.prepare('UPDATE orders SET fulfillment_status = ?, updated_at = ? WHERE id = ?').run(
+        nextOrderStatus,
+        stamp,
+        order.id,
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const freshOrder = getOrderRow(order.id);
+    const freshStore = db
+      .prepare('SELECT status FROM order_stores WHERE order_id = ? AND store_id = ?')
+      .get(order.id, profile.store_id);
+    res.json({ order: orderForVendor(freshOrder, profile.store_id, freshStore.status) });
+  }),
+);
+
+app.get(
+  '/api/vendor/summary',
+  requireRole('vendor'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Vendor profile not found.');
+    const entries = ledgerForUser(req.user.id, 'producer');
+    const count = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM order_stores os JOIN orders o ON o.id = os.order_id
+         WHERE os.store_id = ? AND o.payment_status IN ('paid', 'cod')`,
+      )
+      .get(profile.store_id).count;
+    res.json({
+      profile: {
+        storeId: profile.store_id,
+        storeName: profile.store_name,
+        cityId: profile.city_id,
+        bankName: profile.bank_name,
+        bankCode: profile.bank_code,
+        accountLast4: profile.account_number.slice(-4),
+        payoutReady: Boolean(profile.recipient_code),
+      },
+      ordersCount: count,
+      balance: balanceFromEntries(entries),
+      entries,
+    });
+  }),
+);
+
+/* ------------------------------- Rider API --------------------------------- */
+
+app.get(
+  '/api/rider/jobs',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const available = db
+      .prepare(
+        `SELECT * FROM orders
+         WHERE city_id = ? AND fulfillment_status = 'ready_for_pickup'
+           AND rider_user_id IS NULL AND payment_status IN ('paid', 'cod')
+         ORDER BY created_at ASC LIMIT 50`,
+      )
+      .all(profile.city_id);
+    const mine = db
+      .prepare(
+        `SELECT * FROM orders
+         WHERE rider_user_id = ? AND fulfillment_status IN ('rider_assigned', 'picked_up', 'on_the_way')
+         ORDER BY updated_at DESC`,
+      )
+      .all(req.user.id);
+    const completed = db
+      .prepare(
+        `SELECT * FROM orders WHERE rider_user_id = ? AND fulfillment_status = 'delivered'
+         ORDER BY delivered_at DESC LIMIT 30`,
+      )
+      .all(req.user.id);
+    res.json({
+      available: available.map(jobForRider),
+      mine: mine.map(jobForRider),
+      completed: completed.map(jobForRider),
+    });
+  }),
+);
+
+app.post(
+  '/api/rider/jobs/:id/accept',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const order = getOrderRow(req.params.id);
+    if (!order) throw new HttpError(404, 'Job not found.');
+    if (order.city_id !== profile.city_id) throw new HttpError(403, 'This job is not in your city.');
+    if (!['paid', 'cod'].includes(order.payment_status)) {
+      throw new HttpError(409, 'This order is not paid yet.');
+    }
+    const result = db
+      .prepare(
+        `UPDATE orders SET rider_user_id = ?, fulfillment_status = 'rider_assigned',
+           accepted_at = ?, updated_at = ?
+         WHERE id = ? AND fulfillment_status = 'ready_for_pickup' AND rider_user_id IS NULL`,
+      )
+      .run(req.user.id, now(), now(), order.id);
+    if (result.changes === 0) throw new HttpError(409, 'Another rider has already taken this job.');
+    res.json({ job: jobForRider(getOrderRow(order.id)) });
+  }),
+);
+
+app.post(
+  '/api/rider/jobs/:id/status',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const nextStatus = req.body?.status;
+    if (!['picked_up', 'on_the_way'].includes(nextStatus)) {
+      throw new HttpError(400, 'Choose picked_up or on_the_way.');
+    }
+    const order = getOrderRow(req.params.id);
+    if (!order || order.rider_user_id !== req.user.id) throw new HttpError(404, 'Job not found.');
+    const allowedFrom = nextStatus === 'picked_up' ? ['rider_assigned'] : ['picked_up'];
+    if (!allowedFrom.includes(order.fulfillment_status)) {
+      throw new HttpError(409, 'Update the job in order: accept, picked up, then on the way.');
+    }
+    const stamp = now();
+    if (nextStatus === 'picked_up') {
+      db.prepare(
+        "UPDATE orders SET fulfillment_status = 'picked_up', picked_up_at = ?, updated_at = ? WHERE id = ?",
+      ).run(stamp, stamp, order.id);
+    } else {
+      db.prepare("UPDATE orders SET fulfillment_status = 'on_the_way', updated_at = ? WHERE id = ?").run(
+        stamp,
+        order.id,
+      );
+    }
+    res.json({ job: jobForRider(getOrderRow(order.id)) });
+  }),
+);
+
+app.post(
+  '/api/rider/jobs/:id/deliver',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const order = getOrderRow(req.params.id);
+    if (!order || order.rider_user_id !== req.user.id) throw new HttpError(404, 'Job not found.');
+    if (!['picked_up', 'on_the_way'].includes(order.fulfillment_status)) {
+      throw new HttpError(409, 'Pick up the parcel before you mark it delivered.');
+    }
+    const code = String(req.body?.code ?? '').trim();
+    if (!code || code !== order.delivery_code) {
+      throw new HttpError(400, 'Delivery code is not correct. Ask the customer for the 4-digit code.');
+    }
+    const stamp = now();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(
+        "UPDATE orders SET fulfillment_status = 'delivered', delivered_at = ?, updated_at = ? WHERE id = ?",
+      ).run(stamp, stamp, order.id);
+      settleOrder(getOrderRow(order.id));
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    res.json({
+      ok: true,
+      job: jobForRider(getOrderRow(order.id)),
+      message: 'Delivery complete. Your share is in your earnings.',
+    });
+  }),
+);
+
+app.get(
+  '/api/rider/summary',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const entries = ledgerForUser(req.user.id, 'transporter');
+    res.json({
+      profile: {
+        cityId: profile.city_id,
+        cityName: CITY_MAP[profile.city_id]?.name || profile.city_id,
+        bikeNumber: profile.bike_number,
+        bankName: profile.bank_name,
+        bankCode: profile.bank_code,
+        accountLast4: profile.account_number.slice(-4),
+        payoutReady: Boolean(profile.recipient_code),
+      },
+      balance: balanceFromEntries(entries),
+      entries,
+    });
+  }),
+);
+
+/* ------------------------------- Admin API --------------------------------- */
+
+const adminOnly = requireRole('admin');
+
+function pendingVendors() {
+  return db
+    .prepare(
+      `SELECT u.id, u.full_name, u.email, u.phone, u.created_at, vp.store_id, vp.store_name,
+              vp.city_id, vp.bank_name, vp.account_number, vp.account_name
+       FROM users u JOIN vendor_profiles vp ON vp.user_id = u.id
+       WHERE u.role = 'vendor' AND u.status = 'pending'
+       ORDER BY u.created_at ASC`,
+    )
+    .all()
+    .map((row) => ({
+      id: row.id,
+      fullName: row.full_name,
+      email: row.email,
+      phone: row.phone,
+      createdAt: row.created_at,
+      storeId: row.store_id,
+      storeName: row.store_name,
+      cityId: row.city_id,
+      bankName: row.bank_name,
+      accountName: row.account_name,
+      accountLast4: row.account_number.slice(-4),
+    }));
+}
+
+function adminLedgerEntries() {
+  return db
+    .prepare(
+      `SELECT le.*, u.full_name AS party_name, u.email AS party_email,
+              vp.store_name AS vendor_store_name, o.payment_method, o.payment_status AS order_payment_status
+       FROM ledger_entries le
+       JOIN orders o ON o.id = le.order_id
+       LEFT JOIN users u ON u.id = le.party_user_id
+       LEFT JOIN vendor_profiles vp ON vp.user_id = le.party_user_id
+       ORDER BY le.id DESC LIMIT 200`,
+    )
+    .all()
+    .map((row) => ({
+      id: row.id,
+      orderId: row.order_id,
+      partyType: row.party_type,
+      partyName:
+        row.party_name ||
+        (row.party_type === 'producer'
+          ? `${STORE_MAP[row.store_id]?.name || row.store_id} (unclaimed)`
+          : row.party_type === 'creator'
+            ? 'Creator pool'
+            : 'FASTFAST'),
+      partyEmail: row.party_email,
+      storeId: row.store_id,
+      storeName: row.vendor_store_name || STORE_MAP[row.store_id]?.name || null,
+      amount: row.amount,
+      status: row.status,
+      note: row.note,
+      transferCode: row.transfer_code,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      paidAt: row.paid_at,
+      orderPaymentStatus: row.order_payment_status,
+      paymentMethod: row.payment_method,
+    }));
+}
+
+app.get(
+  '/api/admin/overview',
+  adminOnly,
+  asyncRoute(async (_req, res) => {
+    const orderRows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+    const allEntries = db.prepare('SELECT * FROM ledger_entries').all();
+    const sumStatus = (status) =>
+      allEntries.filter((entry) => entry.status === status).reduce((sum, entry) => sum + entry.amount, 0);
+
+    const recentOrders = orderRows.slice(0, 40).map((order) => {
+      const totals = parseJson(order.totals_json);
+      const customer = parseJson(order.customer_json);
+      return {
+        id: order.id,
+        createdAt: order.created_at,
+        cityId: order.city_id,
+        customerName: customer.fullName,
+        total: totals?.total || 0,
+        status: order.fulfillment_status,
+        paymentStatus: order.payment_status,
+        paymentMethod: order.payment_method,
+        hasProducts: Boolean(order.has_products),
+        hasShipments: Boolean(order.has_shipments),
+      };
+    });
+
+    const onlinePaid = orderRows.filter((order) => order.payment_status === 'paid');
+    res.json({
+      stats: {
+        orders: orderRows.length,
+        onlinePaidOrders: onlinePaid.length,
+        codOrders: orderRows.filter((order) => order.payment_status === 'cod').length,
+        onlineRevenue: onlinePaid.reduce((sum, order) => sum + (parseJson(order.totals_json)?.total || 0), 0),
+        vendorsActive: db
+          .prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'vendor' AND status = 'active'")
+          .get().count,
+        vendorsPending: pendingVendors().length,
+        ridersActive: db
+          .prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'rider' AND status = 'active'")
+          .get().count,
+      },
+      ledgerSummary: {
+        available: sumStatus('available'),
+        processing: sumStatus('processing'),
+        paid: sumStatus('paid'),
+        manual: sumStatus('manual'),
+        creatorPool: sumStatus('creator'),
+        platform: sumStatus('platform'),
+      },
+      pendingVendors: pendingVendors(),
+      recentOrders,
+      ledger: adminLedgerEntries(),
+      paystackConfigured: paystackConfigured(),
+    });
+  }),
+);
+
+app.post(
+  '/api/admin/vendors/:id/approve',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.id);
+    const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'vendor'").get(userId);
+    if (!user) throw new HttpError(404, 'Vendor account not found.');
+    if (user.status === 'active') return res.json({ user: userProfile(user) });
+    db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(userId);
+    res.json({ user: userProfile(db.prepare('SELECT * FROM users WHERE id = ?').get(userId)) });
+  }),
+);
+
+app.post(
+  '/api/admin/vendors/:id/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.id);
+    const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'vendor'").get(userId);
+    if (!user) throw new HttpError(404, 'Vendor account not found.');
+    if (user.status !== 'pending') throw new HttpError(409, 'Only pending vendor accounts can be rejected.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM vendor_profiles WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/admin/payouts/run',
+  adminOnly,
+  asyncRoute(async (_req, res) => {
+    if (!paystackConfigured()) {
+      throw new HttpError(503, 'Paystack is not connected. Add PAYSTACK_SECRET_KEY and restart the server.');
+    }
+    const entries = db
+      .prepare(
+        `SELECT * FROM ledger_entries
+         WHERE status = 'available' AND party_type IN ('producer', 'transporter') AND party_user_id IS NOT NULL
+         ORDER BY id ASC`,
+      )
+      .all();
+    const results = [];
+    for (const entry of entries) {
+      const profile =
+        entry.party_type === 'producer'
+          ? db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(entry.party_user_id)
+          : db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(entry.party_user_id);
+      if (!profile) {
+        results.push({ entryId: entry.id, ok: false, error: 'No bank profile found for this account.' });
+        continue;
+      }
+      const user = db.prepare('SELECT full_name, email FROM users WHERE id = ?').get(entry.party_user_id);
+      let recipientCode = profile.recipient_code;
+      try {
+        if (!recipientCode) {
+          const recipient = await createTransferRecipient({
+            name: profile.account_name,
+            accountNumber: profile.account_number,
+            bankCode: profile.bank_code,
+          });
+          recipientCode = recipient.recipient_code;
+          db.prepare(
+            entry.party_type === 'producer'
+              ? 'UPDATE vendor_profiles SET recipient_code = ? WHERE user_id = ?'
+              : 'UPDATE rider_profiles SET recipient_code = ? WHERE user_id = ?',
+          ).run(recipientCode, entry.party_user_id);
+        }
+        const reference = `ff-payout-${entry.id}-${Date.now().toString(36)}`;
+        const transfer = await initiateTransfer({
+          amountKobo: entry.amount * 100,
+          recipient: recipientCode,
+          reason: `FASTFAST order ${entry.order_id} payout`,
+          reference,
+        });
+        const transferCode = transfer.transfer_code || null;
+        const paystackStatus = String(transfer.status || 'pending').toLowerCase();
+        const stamp = now();
+        if (paystackStatus === 'success') {
+          db.prepare(
+            `UPDATE ledger_entries SET status = 'paid', paid_at = ?, transfer_code = ?, transfer_reference = ?,
+               note = ?, updated_at = ? WHERE id = ?`,
+          ).run(stamp, transferCode, reference, 'Paid by Paystack transfer.', stamp, entry.id);
+        } else if (paystackStatus === 'failed' || paystackStatus === 'reversed') {
+          db.prepare(
+            `UPDATE ledger_entries SET transfer_code = NULL, transfer_reference = NULL, note = ?, updated_at = ?
+             WHERE id = ?`,
+          ).run(`Transfer ${paystackStatus}: ${transfer.reason || 'Paystack rejected it'}. You can retry.`, stamp, entry.id);
+          results.push({ entryId: entry.id, ok: false, error: `Paystack transfer ${paystackStatus}.` });
+          continue;
+        } else {
+          db.prepare(
+            `UPDATE ledger_entries SET status = 'processing', transfer_code = ?, transfer_reference = ?,
+               note = ?, updated_at = ? WHERE id = ?`,
+          ).run(transferCode, reference, 'Paystack transfer queued.', stamp, entry.id);
+        }
+        results.push({
+          entryId: entry.id,
+          ok: true,
+          payee: profile.account_name,
+          amount: entry.amount,
+          status: paystackStatus,
+          transferCode,
+        });
+      } catch (error) {
+        const message = error?.message || 'Paystack payout failed.';
+        db.prepare('UPDATE ledger_entries SET note = ?, updated_at = ? WHERE id = ?').run(
+          `Payout error: ${message}`,
+          now(),
+          entry.id,
+        );
+        results.push({ entryId: entry.id, ok: false, error: message });
+      }
+    }
+    res.json({
+      attempted: entries.length,
+      sent: results.filter((row) => row.ok).length,
+      failed: results.filter((row) => !row.ok).length,
+      results,
+      ...overviewForAdmin(),
+    });
+  }),
+);
+
+app.post(
+  '/api/admin/payouts/refresh',
+  adminOnly,
+  asyncRoute(async (_req, res) => {
+    if (!paystackConfigured()) {
+      throw new HttpError(503, 'Paystack is not connected. Add PAYSTACK_SECRET_KEY and restart the server.');
+    }
+    const entries = db.prepare("SELECT * FROM ledger_entries WHERE status = 'processing' ORDER BY id ASC").all();
+    const results = [];
+    for (const entry of entries) {
+      try {
+        const transfer = await verifyTransfer(entry.transfer_reference || entry.transfer_code);
+        const status = String(transfer.status || '').toLowerCase();
+        const stamp = now();
+        if (status === 'success') {
+          db.prepare(
+            "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, updated_at = ? WHERE id = ?",
+          ).run(stamp, 'Paid by Paystack transfer.', stamp, entry.id);
+          results.push({ entryId: entry.id, ok: true, status: 'paid' });
+        } else if (['failed', 'reversed', 'abandoned'].includes(status)) {
+          db.prepare(
+            `UPDATE ledger_entries SET status = 'available', transfer_code = NULL, transfer_reference = NULL,
+               note = ?, updated_at = ? WHERE id = ?`,
+          ).run(`Transfer ${status}: ${transfer.reason || 'failed'}. You can retry.`, stamp, entry.id);
+          results.push({ entryId: entry.id, ok: false, status });
+        } else {
+          results.push({ entryId: entry.id, ok: true, status: status || 'pending' });
+        }
+      } catch (error) {
+        results.push({ entryId: entry.id, ok: false, error: error?.message || 'Could not verify transfer.' });
+      }
+    }
+    res.json({ checked: entries.length, results, ...overviewForAdmin() });
+  }),
+);
+
+function overviewForAdmin() {
+  const ledgerRows = db.prepare('SELECT status, amount FROM ledger_entries').all();
+  const sumStatus = (status) =>
+    ledgerRows.filter((entry) => entry.status === status).reduce((sum, entry) => sum + entry.amount, 0);
+  return {
+    ledgerSummary: {
+      available: sumStatus('available'),
+      processing: sumStatus('processing'),
+      paid: sumStatus('paid'),
+      manual: sumStatus('manual'),
+      creatorPool: sumStatus('creator'),
+      platform: sumStatus('platform'),
+    },
+    ledger: adminLedgerEntries(),
+  };
+}
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+/* --------------------------- Static site (production) ---------------------- */
+
+if (isProduction || process.env.SERVE_STATIC === '1') {
+  const distDir = path.join(rootDir, 'dist');
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+      return res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    console.warn('[server] dist folder not found. Run "npm run build" first.');
+  }
+}
+
+/* ------------------------------- Error handler ----------------------------- */
+
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return;
+  if (error instanceof HttpError) {
+    return res.status(error.status).json({ error: error.message });
+  }
+  const status = Number(error?.status);
+  if (Number.isInteger(status) && status >= 400 && status < 600) {
+    return res.status(status).json({ error: error.message || 'Paystack request failed.' });
+  }
+  if (error?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'The request body is not valid JSON.' });
+  }
+  if (String(error?.message || '').includes('UNIQUE constraint failed')) {
+    return res.status(409).json({ error: 'That record already exists.' });
+  }
+  console.error('[server error]', error);
+  return res.status(500).json({ error: 'Something went wrong on the server. Please try again.' });
+});
+
+const PORT = Number(process.env.PORT || (isProduction || process.env.SERVE_STATIC === '1' ? 3000 : 8787));
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[server] FASTFAST API listening on port ${PORT}`);
+  console.log(`[server] Paystack online payments: ${paystackConfigured() ? 'ON' : 'OFF (add PAYSTACK_SECRET_KEY)'}`);
+  console.log(`[server] Data file: ${dbPath}`);
+});

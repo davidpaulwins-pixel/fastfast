@@ -1,0 +1,477 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Banknote,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Landmark,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { PLATFORM_PAYOUT } from '../config';
+import { dashboardPath, useAuth } from '../context/AuthContext';
+import { PAYMENT_LABELS, getCity } from '../data';
+import {
+  approveVendor,
+  getAdminOverview,
+  refreshPayouts,
+  rejectVendor,
+  runPayouts,
+  type AdminOverview,
+  type LedgerStatus,
+  type PayoutResult,
+} from '../lib/api';
+import { formatDate, formatNaira } from '../lib/format';
+import { orderStatusLabel } from '../lib/orderStatus';
+
+const LEDGER_LABELS: Record<LedgerStatus, string> = {
+  available: 'Ready for payout',
+  processing: 'Processing',
+  paid: 'Paid',
+  manual: 'Manual / cash',
+  creator: 'Creator pool',
+  platform: 'Platform',
+};
+
+export function AdminDashboard() {
+  const { user, loading: authLoading, logout } = useAuth();
+  const navigate = useNavigate();
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busyVendorId, setBusyVendorId] = useState<number | null>(null);
+  const [payoutBusy, setPayoutBusy] = useState(false);
+  const [payoutResult, setPayoutResult] = useState<PayoutResult | null>(null);
+
+  const load = useCallback(async (silent = false) => {
+    try {
+      const result = await getAdminOverview();
+      setOverview(result);
+      setError('');
+    } catch (caught) {
+      if (!silent) {
+        setError(caught instanceof Error ? caught.message : 'Could not load the admin overview.');
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user || user.role !== 'admin') return;
+    void load();
+    const timer = window.setInterval(() => void load(true), 30000);
+    return () => window.clearInterval(timer);
+  }, [user, load]);
+
+  if (authLoading) {
+    return (
+      <div className="container page">
+        <div className="empty-state">
+          <h2>Loading the admin console…</h2>
+        </div>
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== 'admin') return <Navigate to={dashboardPath(user.role)} replace />;
+
+  async function refresh() {
+    setActionError('');
+    await load(true);
+  }
+
+  async function handleVendor(vendorId: number, action: 'approve' | 'reject') {
+    setBusyVendorId(vendorId);
+    setActionError('');
+    setMessage('');
+    try {
+      if (action === 'approve') {
+        await approveVendor(vendorId);
+        setMessage('Vendor approved. They can log in now.');
+      } else {
+        await rejectVendor(vendorId);
+        setMessage('Vendor application rejected. The store is free to claim again.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this vendor.');
+    } finally {
+      setBusyVendorId(null);
+    }
+  }
+
+  async function handlePayouts(kind: 'run' | 'refresh') {
+    setPayoutBusy(true);
+    setActionError('');
+    setMessage('');
+    setPayoutResult(null);
+    try {
+      const result = kind === 'run' ? await runPayouts() : await refreshPayouts();
+      setPayoutResult(result);
+      setOverview((prev) =>
+        prev ? { ...prev, ledgerSummary: result.ledgerSummary, ledger: result.ledger } : prev,
+      );
+      await load(true);
+      setMessage(
+        kind === 'run'
+          ? `Paystack payout run finished: ${result.sent ?? 0} sent, ${result.failed ?? 0} failed.`
+          : `Checked ${result.checked ?? 0} transfer${result.checked === 1 ? '' : 's'} with Paystack.`,
+      );
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Paystack payout request failed.');
+    } finally {
+      setPayoutBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    await logout();
+    navigate('/login', { replace: true });
+  }
+
+  return (
+    <div className="container page dashboard-page">
+      <div className="dashboard-head">
+        <div>
+          <span className="eyebrow">
+            <ShieldCheck size={15} aria-hidden="true" /> Admin console
+          </span>
+          <h1>FASTFAST operations</h1>
+          <p>Approve vendors, watch orders, and send Paystack payouts for completed orders.</p>
+        </div>
+        <div className="dashboard-head-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => void refresh()}>
+            <RefreshCw size={16} aria-hidden="true" /> Refresh
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => void handleLogout()}>
+            <LogOut size={16} aria-hidden="true" /> Log out
+          </button>
+        </div>
+      </div>
+
+      {loading && !overview ? (
+        <div className="empty-state">
+          <h2>Loading the admin overview…</h2>
+        </div>
+      ) : !overview ? (
+        <div className="empty-state">
+          <h2>Could not load the admin overview.</h2>
+          <p>{error || 'Try again in a moment.'}</p>
+        </div>
+      ) : (
+        <>
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
+          {actionError && (
+            <div className="form-error" role="alert">
+              {actionError}
+            </div>
+          )}
+          {message && <div className="form-success">{message}</div>}
+
+          <div className="dash-stats">
+            <div className="dash-stat">
+              <span className="dash-stat-icon">
+                <CreditCard size={18} aria-hidden="true" />
+              </span>
+              <small>Online revenue paid</small>
+              <strong>{formatNaira(overview.stats.onlineRevenue)}</strong>
+              <span>{overview.stats.onlinePaidOrders} paid online order(s)</span>
+            </div>
+            <div className="dash-stat">
+              <span className="dash-stat-icon dash-stat-icon-gold">
+                <Landmark size={18} aria-hidden="true" />
+              </span>
+              <small>Platform share held</small>
+              <strong>{formatNaira(overview.ledgerSummary.platform)}</strong>
+              <span>
+                Settles to {PLATFORM_PAYOUT.provider} · {PLATFORM_PAYOUT.accountNumber}
+              </span>
+            </div>
+            <div className="dash-stat">
+              <span className="dash-stat-icon dash-stat-icon-green">
+                <Clock size={18} aria-hidden="true" />
+              </span>
+              <small>Ready for payout</small>
+              <strong>{formatNaira(overview.ledgerSummary.available)}</strong>
+              <span>
+                {formatNaira(overview.ledgerSummary.processing)} processing ·{' '}
+                {formatNaira(overview.ledgerSummary.paid)} paid
+              </span>
+            </div>
+            <div className="dash-stat">
+              <span className="dash-stat-icon dash-stat-icon-grey">
+                <Users size={18} aria-hidden="true" />
+              </span>
+              <small>Vendors waiting</small>
+              <strong>{overview.stats.vendorsPending}</strong>
+              <span>
+                {overview.stats.vendorsActive} active vendor(s) · {overview.stats.ridersActive} rider(s)
+              </span>
+            </div>
+          </div>
+
+          <div className="dash-info-strip">
+            <span>
+              <strong>Platform payout account:</strong> {PLATFORM_PAYOUT.provider} ·{' '}
+              {PLATFORM_PAYOUT.accountNumber}
+            </span>
+            <span>
+              <strong>Cash orders:</strong> {overview.stats.codOrders} ·{' '}
+              {formatNaira(overview.ledgerSummary.manual)} manual
+            </span>
+            <span className="dash-info-note">
+              Set the OPAY account as your settlement account in the Paystack dashboard. Platform
+              share stays in Paystack and settles there.
+            </span>
+          </div>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Vendor approvals</span>
+                <h2>Accounts waiting for review</h2>
+              </div>
+              <span className="dash-count">{overview.pendingVendors.length} waiting</span>
+            </div>
+            {overview.pendingVendors.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No vendor accounts are waiting.</h3>
+                <p>New vendor sign-ups appear here for approval.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.pendingVendors.map((vendor) => (
+                  <article className="dash-card" key={vendor.id}>
+                    <div className="dash-card-head">
+                      <div>
+                        <span className="order-id">{vendor.storeName}</span>
+                        <span className="order-date">
+                          Applied {formatDate(vendor.createdAt)}
+                        </span>
+                      </div>
+                      <span className="status-pill status-pending">Pending</span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>Applicant: {vendor.fullName}</span>
+                        <span>Email: {vendor.email}</span>
+                        <span>Phone: {vendor.phone}</span>
+                        <span>
+                          City: {getCity(vendor.cityId).name} · Payout: {vendor.bankName} ····
+                          {vendor.accountLast4} · {vendor.accountName}
+                        </span>
+                      </div>
+                      <div className="dash-actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busyVendorId === vendor.id}
+                          onClick={() => void handleVendor(vendor.id, 'approve')}
+                        >
+                          <CheckCircle2 size={16} aria-hidden="true" />
+                          {busyVendorId === vendor.id ? 'Saving…' : 'Approve vendor'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          disabled={busyVendorId === vendor.id}
+                          onClick={() => void handleVendor(vendor.id, 'reject')}
+                        >
+                          <XCircle size={16} aria-hidden="true" /> Reject
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Money out</span>
+                <h2>Paystack payouts</h2>
+              </div>
+              <span className={`live-chip ${overview.paystackConfigured ? '' : 'live-chip-off'}`}>
+                {overview.paystackConfigured ? 'Paystack connected' : 'Paystack not connected'}
+              </span>
+            </div>
+            <div className="payout-panel">
+              <div className="payout-panel-copy">
+                <p>
+                  Send available vendor and rider shares to their verified bank accounts through
+                  Paystack Transfers. Only online paid orders become available here. Cash orders
+                  stay in the manual bucket.
+                </p>
+                {!overview.paystackConfigured && (
+                  <p className="form-note">
+                    Add <strong>PAYSTACK_SECRET_KEY</strong> to the server environment and restart
+                    the server to turn on payouts.
+                  </p>
+                )}
+                <p className="form-note">
+                  Paystack may ask for transfer OTP approval. If a transfer is queued, use “Check
+                  processing” to refresh its status.
+                </p>
+              </div>
+              <div className="payout-panel-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={payoutBusy || !overview.paystackConfigured}
+                  onClick={() => void handlePayouts('run')}
+                >
+                  <Banknote size={16} aria-hidden="true" />
+                  {payoutBusy ? 'Talking to Paystack…' : 'Send payouts'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={payoutBusy || !overview.paystackConfigured}
+                  onClick={() => void handlePayouts('refresh')}
+                >
+                  <RefreshCw size={16} aria-hidden="true" /> Check processing
+                </button>
+              </div>
+            </div>
+            {payoutResult && payoutResult.results.length > 0 && (
+              <ul className="payout-results">
+                {payoutResult.results.map((result) => (
+                  <li key={`${result.entryId}-${result.ok ? 'ok' : 'fail'}`} className={result.ok ? 'ok' : 'fail'}>
+                    {result.ok
+                      ? `Entry #${result.entryId}: ${formatNaira(result.amount ?? 0)} to ${
+                          result.payee ?? 'payee'
+                        } · ${result.status ?? 'sent'}`
+                      : `Entry #${result.entryId}: ${result.error ?? 'failed'}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Recent orders</span>
+                <h2>Latest customer orders</h2>
+              </div>
+              <span className="dash-count">{overview.recentOrders.length} shown</span>
+            </div>
+            {overview.recentOrders.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No orders yet.</h3>
+                <p>New customer orders appear here as soon as they are placed.</p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Customer</th>
+                      <th>Total</th>
+                      <th>Payment</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.recentOrders.map((order) => (
+                      <tr key={order.id}>
+                        <td>
+                          <span className="order-id">{order.id}</span>
+                          <small className="table-note">
+                            {formatDate(order.createdAt)} · {getCity(order.cityId).name}
+                          </small>
+                        </td>
+                        <td>{order.customerName}</td>
+                        <td>
+                          <strong>{formatNaira(order.total)}</strong>
+                        </td>
+                        <td>
+                          {PAYMENT_LABELS[order.paymentMethod]}
+                          <small className="table-note">
+                            {order.paymentStatus === 'cod'
+                              ? 'Cash on delivery'
+                              : order.paymentStatus === 'paid'
+                                ? 'Paid online'
+                                : order.paymentStatus}
+                          </small>
+                        </td>
+                        <td>{orderStatusLabel(order.status)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Share ledger</span>
+                <h2>Every share, every order</h2>
+              </div>
+              <span className="dash-count">{overview.ledger.length} latest entries</span>
+            </div>
+            {overview.ledger.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No ledger entries yet.</h3>
+                <p>Shares are recorded when a rider completes a delivery.</p>
+              </div>
+            ) : (
+              <div className="table-wrap ledger-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Party</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th className="num-col">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.ledger.map((entry) => (
+                      <tr key={entry.id}>
+                        <td>
+                          <span className="order-id">{entry.orderId}</span>
+                          {entry.note && <small className="table-note">{entry.note}</small>}
+                        </td>
+                        <td>
+                          {entry.partyName}
+                          {entry.partyEmail && <small className="table-note">{entry.partyEmail}</small>}
+                        </td>
+                        <td>{entry.partyType}</td>
+                        <td>
+                          <span className={`ledger-chip ledger-${entry.status}`}>
+                            {LEDGER_LABELS[entry.status]}
+                          </span>
+                        </td>
+                        <td className="num-col">
+                          <strong>{formatNaira(entry.amount)}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

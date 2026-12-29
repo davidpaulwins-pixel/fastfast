@@ -1,0 +1,435 @@
+import type {
+  CartLine,
+  CartTotals,
+  CustomerDetails,
+  PaymentMethod,
+  Rider,
+  Shares,
+  ShipmentDetails,
+  Speed,
+} from '../types';
+
+export type Role = 'vendor' | 'rider' | 'admin';
+export type AccountStatus = 'active' | 'pending' | 'suspended';
+export type OrderStatus =
+  | 'pending_payment'
+  | 'awaiting_vendor'
+  | 'preparing'
+  | 'ready_for_pickup'
+  | 'rider_assigned'
+  | 'picked_up'
+  | 'on_the_way'
+  | 'delivered'
+  | 'cancelled';
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'cod' | 'refunded';
+export type StoreFulfillmentStatus = 'new' | 'preparing' | 'ready';
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  fullName: string;
+  phone: string;
+  role: Role;
+  status: AccountStatus;
+  createdAt: string;
+  storeId?: string;
+  storeName?: string;
+  cityId?: string;
+  bankName?: string;
+  bankCode?: string;
+  accountLast4?: string;
+  payoutReady?: boolean;
+  bikeNumber?: string;
+}
+
+export interface AppConfig {
+  appName: string;
+  paystackConfigured: boolean;
+  platformPayout: { provider: string; accountNumber: string };
+}
+
+export interface StoreOption {
+  id: string;
+  name: string;
+  kind: string;
+  area: string;
+  tagline: string;
+  cities: string[];
+}
+
+export interface OrderStoreView {
+  storeId: string;
+  storeName: string;
+  status: StoreFulfillmentStatus;
+}
+
+export interface ApiOrder {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  cityId: string;
+  speed: Speed;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  status: OrderStatus;
+  etaLabel: string;
+  hasProducts: boolean;
+  hasShipments: boolean;
+  customer: CustomerDetails;
+  lines: CartLine[];
+  totals: CartTotals;
+  shares: Shares;
+  rider: Rider | null;
+  stores: OrderStoreView[];
+  deliveryCode?: string;
+  paidAt: string | null;
+  acceptedAt: string | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+}
+
+export interface VendorOrder {
+  id: string;
+  createdAt: string;
+  status: OrderStatus;
+  storeStatus: StoreFulfillmentStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  cityId: string;
+  speed: Speed;
+  etaLabel: string;
+  customer: CustomerDetails;
+  lines: CartLine[];
+  itemsSubtotal: number;
+  producerShare: number;
+  orderTotal: number;
+  rider: Rider | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+}
+
+export interface RiderJob {
+  id: string;
+  createdAt: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  cityId: string;
+  cityName: string;
+  speed: Speed;
+  etaLabel: string;
+  customer: CustomerDetails;
+  stores: OrderStoreView[];
+  lines: CartLine[];
+  totals: CartTotals;
+  shares: Shares;
+  earnings: number;
+  collectsCash: boolean;
+  cashAmount: number;
+  acceptedAt: string | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+}
+
+export interface RiderJobs {
+  available: RiderJob[];
+  mine: RiderJob[];
+  completed: RiderJob[];
+}
+
+export type LedgerStatus = 'available' | 'processing' | 'paid' | 'manual' | 'creator' | 'platform';
+export type PartyType = 'producer' | 'creator' | 'transporter' | 'platform';
+
+export interface LedgerEntry {
+  id: number;
+  orderId: string;
+  partyType: PartyType;
+  partyUserId: number | null;
+  storeId: string | null;
+  amount: number;
+  status: LedgerStatus;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+  paidAt: string | null;
+  orderTotal: number;
+  paymentMethod?: PaymentMethod;
+  orderPaymentStatus?: PaymentStatus;
+}
+
+export interface Balance {
+  available: number;
+  processing: number;
+  paid: number;
+  manual: number;
+}
+
+export interface VendorProfile {
+  storeId: string;
+  storeName: string;
+  cityId: string;
+  bankName: string;
+  bankCode: string;
+  accountLast4: string;
+  payoutReady: boolean;
+}
+
+export interface RiderProfile {
+  cityId: string;
+  cityName: string;
+  bikeNumber: string;
+  bankName: string;
+  bankCode: string;
+  accountLast4: string;
+  payoutReady: boolean;
+}
+
+export interface VendorSummary {
+  profile: VendorProfile;
+  ordersCount: number;
+  balance: Balance;
+  entries: LedgerEntry[];
+}
+
+export interface RiderSummary {
+  profile: RiderProfile;
+  balance: Balance;
+  entries: LedgerEntry[];
+}
+
+export interface PendingVendor {
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  createdAt: string;
+  storeId: string;
+  storeName: string;
+  cityId: string;
+  bankName: string;
+  accountName: string;
+  accountLast4: string;
+}
+
+export interface AdminOrderRow {
+  id: string;
+  createdAt: string;
+  cityId: string;
+  customerName: string;
+  total: number;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  hasProducts: boolean;
+  hasShipments: boolean;
+}
+
+export interface AdminLedgerEntry {
+  id: number;
+  orderId: string;
+  partyType: PartyType;
+  partyName: string;
+  partyEmail: string | null;
+  storeId: string | null;
+  storeName: string | null;
+  amount: number;
+  status: LedgerStatus;
+  note: string | null;
+  transferCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+  paidAt: string | null;
+  orderPaymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+}
+
+export interface LedgerSummary {
+  available: number;
+  processing: number;
+  paid: number;
+  manual: number;
+  creatorPool: number;
+  platform: number;
+}
+
+export interface AdminOverview {
+  stats: {
+    orders: number;
+    onlinePaidOrders: number;
+    codOrders: number;
+    onlineRevenue: number;
+    vendorsActive: number;
+    vendorsPending: number;
+    ridersActive: number;
+  };
+  ledgerSummary: LedgerSummary;
+  pendingVendors: PendingVendor[];
+  recentOrders: AdminOrderRow[];
+  ledger: AdminLedgerEntry[];
+  paystackConfigured: boolean;
+}
+
+export interface PayoutOutcome {
+  entryId: number;
+  ok: boolean;
+  error?: string;
+  payee?: string;
+  amount?: number;
+  status?: string;
+  transferCode?: string | null;
+}
+
+export interface PayoutResult {
+  attempted?: number;
+  checked?: number;
+  sent?: number;
+  failed?: number;
+  results: PayoutOutcome[];
+  ledgerSummary: LedgerSummary;
+  ledger: AdminLedgerEntry[];
+}
+
+export interface RegisterVendorPayload {
+  storeId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+export interface RegisterRiderPayload {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  bikeNumber: string;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+export type OrderLineInput =
+  | { kind: 'product'; productId: string; qty: number }
+  | { kind: 'shipment'; shipment: ShipmentDetails };
+
+export interface CreateOrderPayload {
+  cityId: string;
+  speed: Speed;
+  paymentMethod: PaymentMethod;
+  customer: CustomerDetails;
+  lines: OrderLineInput[];
+}
+
+export interface CreateOrderResult {
+  order: ApiOrder;
+  authorizationUrl: string | null;
+  accessToken: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method: options.method ?? 'GET',
+      credentials: 'include',
+      headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new ApiError('Cannot reach the FASTFAST server. Check your connection and try again.');
+  }
+
+  let payload: unknown = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
+        ? payload.error
+        : `Request failed (${response.status}).`;
+    throw new ApiError(message, response.status);
+  }
+
+  return payload as T;
+}
+
+/* Public */
+export const getConfig = () => api<AppConfig>('/config');
+export const getMe = () => api<{ user: AuthUser | null }>('/auth/me');
+export const login = (email: string, password: string) =>
+  api<{ user: AuthUser }>('/auth/login', { method: 'POST', body: { email, password } });
+export const logout = () => api<{ ok: true }>('/auth/logout', { method: 'POST' });
+export const getAvailableStores = () => api<{ stores: StoreOption[] }>('/auth/stores');
+export const registerVendor = (payload: RegisterVendorPayload) =>
+  api<{ message: string; status: 'pending' }>('/auth/register/vendor', { method: 'POST', body: payload });
+export const registerRider = (payload: RegisterRiderPayload) =>
+  api<{ user: AuthUser }>('/auth/register/rider', { method: 'POST', body: payload });
+export const getBanks = () => api<{ banks: { name: string; code: string }[] }>('/paystack/banks');
+
+/* Customer orders */
+export const createOrder = (payload: CreateOrderPayload) =>
+  api<CreateOrderResult>('/orders', { method: 'POST', body: payload });
+export const getOrder = (orderId: string, token: string) =>
+  api<{ order: ApiOrder }>(`/orders/${encodeURIComponent(orderId)}?t=${encodeURIComponent(token)}`);
+export const payOrder = (orderId: string, token: string) =>
+  api<{ authorizationUrl: string }>(`/orders/${encodeURIComponent(orderId)}/pay`, {
+    method: 'POST',
+    body: { token },
+  });
+
+/* Vendor */
+export const getVendorOrders = () => api<{ orders: VendorOrder[] }>('/vendor/orders');
+export const updateVendorOrderStatus = (orderId: string, status: 'preparing' | 'ready') =>
+  api<{ order: VendorOrder }>(`/vendor/orders/${encodeURIComponent(orderId)}/status`, {
+    method: 'POST',
+    body: { status },
+  });
+export const getVendorSummary = () => api<VendorSummary>('/vendor/summary');
+
+/* Rider */
+export const getRiderJobs = () => api<RiderJobs>('/rider/jobs');
+export const acceptRiderJob = (orderId: string) =>
+  api<{ job: RiderJob }>(`/rider/jobs/${encodeURIComponent(orderId)}/accept`, { method: 'POST' });
+export const updateRiderJobStatus = (orderId: string, status: 'picked_up' | 'on_the_way') =>
+  api<{ job: RiderJob }>(`/rider/jobs/${encodeURIComponent(orderId)}/status`, {
+    method: 'POST',
+    body: { status },
+  });
+export const deliverRiderJob = (orderId: string, code: string) =>
+  api<{ ok: true; job: RiderJob; message: string }>(`/rider/jobs/${encodeURIComponent(orderId)}/deliver`, {
+    method: 'POST',
+    body: { code },
+  });
+export const getRiderSummary = () => api<RiderSummary>('/rider/summary');
+
+/* Admin */
+export const getAdminOverview = () => api<AdminOverview>('/admin/overview');
+export const approveVendor = (userId: number) =>
+  api<{ user: AuthUser }>(`/admin/vendors/${userId}/approve`, { method: 'POST' });
+export const rejectVendor = (userId: number) =>
+  api<{ ok: true }>(`/admin/vendors/${userId}/reject`, { method: 'POST' });
+export const runPayouts = () => api<PayoutResult>('/admin/payouts/run', { method: 'POST' });
+export const refreshPayouts = () => api<PayoutResult>('/admin/payouts/refresh', { method: 'POST' });
