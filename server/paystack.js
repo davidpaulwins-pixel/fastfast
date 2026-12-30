@@ -105,6 +105,20 @@ export function initiateTransfer({ amountKobo, recipient, reason, reference }) {
   });
 }
 
+export function finalizeTransfer({ transferCode, otp }) {
+  return request('/transfer/finalize_transfer', {
+    method: 'POST',
+    body: { transfer_code: transferCode, otp },
+  });
+}
+
+export function resendTransferOtp(transferCode) {
+  return request('/transfer/resend_otp', {
+    method: 'POST',
+    body: { transfer_code: transferCode, reason: 'resend_otp' },
+  });
+}
+
 export function verifyTransfer(reference) {
   return request(`/transfer/${encodeURIComponent(reference)}`);
 }

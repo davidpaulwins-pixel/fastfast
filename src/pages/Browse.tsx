@@ -7,6 +7,7 @@ import { useStore } from '../context/StoreContext';
 import {
   CATEGORIES,
   CATEGORY_MAP,
+  DSV_SOAP_PHONE,
   STORE_KIND_LABEL,
   STORE_MAP,
   productsForCity,
@@ -95,6 +96,7 @@ export function Browse() {
   const clearAll = () => setSearchParams({}, { replace: true });
 
   const hasFilters = Boolean(rawQuery || rawStore || activeCategory !== 'all' || sort !== 'popular');
+  const showSoapNotice = activeCategory === 'soap' || activeStore?.id === 'dsv-soap';
 
   return (
     <div className="container page">
@@ -106,6 +108,22 @@ export function Browse() {
           furniture and more to one basket.
         </p>
       </div>
+
+      {showSoapNotice && (
+        <div className="soap-notice" role="note">
+          <strong>Soap section:</strong>
+          <span>
+            Vendors and the soap section will fully be ready soon. For now, DSV Soap is the only
+            soap vendor. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>.
+            Choose 1, 5 or 10 litres, then set how many you need.
+          </span>
+          {!activeStore && (
+            <Link to="/market?store=dsv-soap" className="text-link">
+              Open DSV Soap
+            </Link>
+          )}
+        </div>
+      )}
 
       {activeStore && (
         <div
@@ -122,13 +140,23 @@ export function Browse() {
             <h2>{activeStore.name}</h2>
             <p>{activeStore.tagline}</p>
             <div className="store-banner-meta">
-              <span>
-                <Star size={14} fill="currentColor" aria-hidden="true" />{' '}
-                {activeStore.rating.toFixed(1)} ({activeStore.reviews.toLocaleString('en-NG')}{' '}
-                reviews)
-              </span>
+              {activeStore.reviews > 0 ? (
+                <span>
+                  <Star size={14} fill="currentColor" aria-hidden="true" />{' '}
+                  {activeStore.rating.toFixed(1)} ({activeStore.reviews.toLocaleString('en-NG')}{' '}
+                  reviews)
+                </span>
+              ) : (
+                <span>New vendor</span>
+              )}
               <span>Prep from {activeStore.prepMins} min</span>
               <span>{activeStore.area}</span>
+              {activeStore.phone && (
+                <span>
+                  Call or WhatsApp:{' '}
+                  <a href={`tel:${activeStore.phone}`}>{activeStore.phone}</a>
+                </span>
+              )}
             </div>
           </div>
           <button type="button" className="btn btn-light" onClick={clearStore}>

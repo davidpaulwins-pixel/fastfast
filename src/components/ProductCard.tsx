@@ -22,10 +22,14 @@ export function ProductCard({ product }: { product: Product }) {
       <div className="product-body">
         <div className="product-topline">
           <span className="product-store">{store?.name ?? 'FASTFAST partner'}</span>
-          <span className="product-rating">
-            <Star size={13} fill="currentColor" aria-hidden="true" />
-            {product.rating.toFixed(1)}
-          </span>
+          {product.reviews > 0 ? (
+            <span className="product-rating">
+              <Star size={13} fill="currentColor" aria-hidden="true" />
+              {product.rating.toFixed(1)}
+            </span>
+          ) : (
+            <span className="product-rating">New</span>
+          )}
         </div>
         <h3 className="product-name">{product.name}</h3>
         <p className="product-desc">{product.description}</p>

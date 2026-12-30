@@ -50,8 +50,7 @@ export function Layout() {
         <div className="container announce-inner">
           <Truck size={14} aria-hidden="true" />
           <span>
-            Anything. Same day. Food, appliances, furniture and courier jobs in {CITIES.length}{' '}
-            cities.
+            From the comfort of your home. Don’t stress — stress is for us.
           </span>
           <button type="button" onClick={() => setRequestOpen(true)}>
             Can&apos;t find it? Ask us
@@ -149,9 +148,11 @@ export function Layout() {
                 fast<span>fast</span>
               </span>
             </Link>
+            <p className="footer-slogan">
+              From the comfort of your home. Don’t stress — stress is for us.
+            </p>
             <p>
-              Anything you need, from jollof to a fridge to a parcel across town. Delivered the
-              same day.
+              Food, appliances, furniture, soap and parcels across town. Delivered the same day.
             </p>
             <button type="button" className="footer-request" onClick={() => setRequestOpen(true)}>
               Request something
@@ -164,6 +165,7 @@ export function Layout() {
             <Link to="/market?category=appliances">Appliance showrooms</Link>
             <Link to="/market?category=furniture">Furniture</Link>
             <Link to="/market?category=groceries">Groceries</Link>
+            <Link to="/market?category=soap">DSV Soap</Link>
             <Link to="/market">All categories</Link>
           </div>
 
@@ -193,8 +195,8 @@ export function Layout() {
         </div>
         <div className="container footer-bottom">
           <p>
-            © 2026 FASTFAST. Prices in naira. Store names, menus and prices are set by partner
-            stores.
+            © 2026 FASTFAST. Founded by DP Enterprises. Prices in naira. Store names, menus and
+            prices are set by partner stores.
           </p>
           <p>
             Orders are stored on the FASTFAST server. Online payments are processed by Paystack

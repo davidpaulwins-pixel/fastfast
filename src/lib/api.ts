@@ -236,6 +236,8 @@ export interface AdminLedgerEntry {
   status: LedgerStatus;
   note: string | null;
   transferCode: string | null;
+  transferReference: string | null;
+  otpRequired: boolean;
   createdAt: string;
   updatedAt: string;
   paidAt: string | null;
@@ -277,6 +279,7 @@ export interface PayoutOutcome {
   amount?: number;
   status?: string;
   transferCode?: string | null;
+  requiresOtp?: boolean;
 }
 
 export interface PayoutResult {
@@ -284,7 +287,16 @@ export interface PayoutResult {
   checked?: number;
   sent?: number;
   failed?: number;
+  remaining?: number;
+  requiresOtp?: boolean;
   results: PayoutOutcome[];
+  ledgerSummary: LedgerSummary;
+  ledger: AdminLedgerEntry[];
+}
+
+export interface PayoutResendResult {
+  ok: true;
+  message: string;
   ledgerSummary: LedgerSummary;
   ledger: AdminLedgerEntry[];
 }
@@ -433,3 +445,7 @@ export const rejectVendor = (userId: number) =>
   api<{ ok: true }>(`/admin/vendors/${userId}/reject`, { method: 'POST' });
 export const runPayouts = () => api<PayoutResult>('/admin/payouts/run', { method: 'POST' });
 export const refreshPayouts = () => api<PayoutResult>('/admin/payouts/refresh', { method: 'POST' });
+export const finalizePayout = (entryId: number, otp: string) =>
+  api<PayoutResult>('/admin/payouts/finalize', { method: 'POST', body: { entryId, otp } });
+export const resendPayoutOtp = (entryId: number) =>
+  api<PayoutResendResult>('/admin/payouts/resend-otp', { method: 'POST', body: { entryId } });

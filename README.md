@@ -9,6 +9,7 @@ Same-day delivery marketplace for food, appliances, furniture, market goods and 
 - **Admin console:** approve or reject pending vendors, see orders, revenue and the share ledger, and send Paystack payouts for available vendor and rider shares.
 - **Customer orders:** saved on the server, not in the browser. Customers get an order link, a live status timeline and a delivery code. Payment is either Paystack online payment or cash on delivery.
 - **Money rules:** item sales split 82% producer / 4% creator / 14% FASTFAST; delivery fees split 85% transporter / 15% FASTFAST. The server recalculates every price and share when an order is created.
+- **Soap section:** DSV Soap (`08146213519`) is the only soap vendor for now. DSV liquid soap comes in 1 L, 5 L and 10 L sizes, and customers set how many they need in the basket. The soap section shows a notice that vendors and the full soap section will be ready soon.
 - **Paystack:** checkout initialization, callbacks, signed webhooks, bank list, transfer recipients, payouts and payout status refresh. Online payments and payouts stay off until `PAYSTACK_SECRET_KEY` is set.
 
 ## What is not included yet
@@ -58,7 +59,7 @@ Copy `.env.example` to `.env` for local runs. Never commit `.env`.
 | Variable | What it does |
 | --- | --- |
 | `PAYSTACK_SECRET_KEY` | Paystack secret key (`sk_test_...` or `sk_live_...`). Needed for online payments and payouts. |
-| `APP_URL` | Public URL of the site, e.g. `https://fastfast.onrender.com`. Paystack callbacks and redirects use it. |
+| `APP_URL` | Public URL of the site, e.g. `https://fastfast.onrender.com`. Paystack callbacks and redirects use it. On Render, the server uses `RENDER_EXTERNAL_URL` automatically. Set `APP_URL` only for a custom domain. |
 | `PORT` | API or site port. Default `8787` for the API, or `3000` when serving the built site. |
 | `DATA_DIR` | Folder for the SQLite database. Default `./data`. |
 | `NODE_ENV` | Set `production` on a live server. |
@@ -75,12 +76,9 @@ Use a Node host with a persistent disk, because the SQLite database is a file. A
 
 1. Push this project to a Git repository.
 2. In Render, choose **New → Blueprint** and select the repository.
-3. Fill the values Render asks for:
-   - `APP_URL`: your Render URL, e.g. `https://fastfast.onrender.com` (add it after the first deploy if Render has not created it yet).
-   - `ADMIN_PASSWORD`: a strong password you choose.
-   - `PAYSTACK_SECRET_KEY`: your Paystack test or live secret key.
-4. Apply the Blueprint. Render runs `npm ci && npm run build`, then `npm start`. The disk mounts at `/var/data` and holds `fastfast.db`.
-5. Open the site, log in as admin, and check that the Paystack badge shows connected.
+3. When Render asks, enter a strong `ADMIN_PASSWORD`. You can leave `PAYSTACK_SECRET_KEY` out for the first deploy; add it in the Render dashboard when you are ready to take online payments.
+4. Apply the Blueprint. Render runs `npm ci && npm run build`, then `npm start` in the Frankfurt region. The disk mounts at `/var/data` and holds `fastfast.db`. The Starter plan and disk are paid; Render shows the exact price at checkout.
+5. Open the site at the `https://...onrender.com` URL Render gives you. The server reads `RENDER_EXTERNAL_URL`, so you do not need to set `APP_URL` first. Log in as admin. To take online payments, add `PAYSTACK_SECRET_KEY` and set the Paystack webhook to the same Render URL.
 
 The Blueprint turns off demo accounts for production (`SEED_DEMO_ACCOUNTS=false`). Register your real vendor and rider accounts from the sign-up pages. Approve the vendor from the admin console.
 
@@ -99,7 +97,7 @@ Do not use a host with an ephemeral filesystem for production, or your data will
 4. In the Paystack dashboard, set the webhook URL to:
    `https://YOUR-DOMAIN/api/payments/paystack/webhook`
    The server checks the Paystack signature and confirms the amount and currency before it marks an order paid.
-5. In the admin console, open **Paystack payouts**. Transfers need enough Paystack balance and valid bank details. Paystack may ask for a transfer OTP; either approve transfers or turn off transfer OTP in your Paystack settings.
+5. In the admin console, open **Paystack payouts**. Transfers need enough Paystack balance and valid bank details. If Paystack requires a transfer OTP (one-time code), the first payout pauses under **Paystack is waiting for a one-time code**. Enter the code Paystack sends to the phone number or email on your Paystack account. Use **Resend code** if it does not arrive. After Paystack accepts the code, the payout moves to Processing; click **Check processing** to confirm it is paid. To make payouts automatic, turn off transfer OTP in your Paystack settings. While a payout waits for a code, **Send payouts** stays locked so the app does not start more codes.
 6. Test the full flow with test keys: create a vendor and rider, log in as a customer, pay online, let the vendor mark the order ready, let the rider complete it, then send payouts from admin and use **Check processing** to confirm. For Paystack test transfers, use the test bank details Paystack provides.
 7. When the test flow is clean, replace the key with your live secret key and do one small live order and payout check.
 

@@ -8,11 +8,13 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import {
   createTransferRecipient,
+  finalizeTransfer,
   initiateTransfer,
   initializeTransaction,
   isValidWebhookSignature,
   listBanks,
   paystackConfigured,
+  resendTransferOtp,
   verifyTransaction,
   verifyTransfer,
 } from './paystack.js';
@@ -150,6 +152,7 @@ db.exec(`
     note TEXT,
     transfer_code TEXT,
     transfer_reference TEXT,
+    otp_required INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     paid_at TEXT
@@ -161,6 +164,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(party_user_id);
   CREATE INDEX IF NOT EXISTS idx_ledger_status ON ledger_entries(status);
 `);
+
+/* Existing databases need the OTP flag column added once. */
+const ledgerColumns = db.prepare('PRAGMA table_info(ledger_entries)').all();
+if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
+  db.exec('ALTER TABLE ledger_entries ADD COLUMN otp_required INTEGER NOT NULL DEFAULT 0;');
+}
 
 const now = () => new Date().toISOString();
 const parseJson = (value, fallback = null) => {
@@ -350,7 +359,8 @@ function cleanBankDetails(body) {
 }
 
 function publicBaseUrl(req) {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/+$/, '');
+  const configuredBase = process.env.APP_URL || process.env.RENDER_EXTERNAL_URL;
+  if (configuredBase) return configuredBase.replace(/\/+$/, '');
   const origin = req.get('origin');
   if (origin && /^https?:\/\//.test(origin)) return origin;
   const host = req.get('host');
@@ -1009,12 +1019,12 @@ app.post(
           const stamp = now();
           if (event.event === 'transfer.success' || data.status === 'success') {
             db.prepare(
-              "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, updated_at = ? WHERE id = ?",
+              "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, otp_required = 0, updated_at = ? WHERE id = ?",
             ).run(stamp, 'Paid by Paystack transfer.', stamp, entry.id);
           } else {
             db.prepare(
               `UPDATE ledger_entries SET status = 'available', transfer_code = NULL, transfer_reference = NULL,
-                 note = ?, updated_at = ? WHERE id = ?`,
+                 otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
             ).run(
               `Transfer ${event.event.split('.').pop()}: ${data.reason || data.status || 'failed'}. You can retry the payout.`,
               stamp,
@@ -1708,6 +1718,8 @@ function adminLedgerEntries() {
       status: row.status,
       note: row.note,
       transferCode: row.transfer_code,
+      transferReference: row.transfer_reference,
+      otpRequired: Boolean(row.otp_required),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       paidAt: row.paid_at,
@@ -1821,8 +1833,20 @@ app.post(
          ORDER BY id ASC`,
       )
       .all();
+    const waitingForOtp = db
+      .prepare("SELECT COUNT(*) AS count FROM ledger_entries WHERE status = 'processing' AND otp_required = 1")
+      .get().count;
+    if (waitingForOtp > 0) {
+      throw new HttpError(
+        409,
+        'Finish the payout waiting for a Paystack one-time code before you send more payouts.',
+      );
+    }
     const results = [];
-    for (const entry of entries) {
+    let attempted = 0;
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      attempted += 1;
       const profile =
         entry.party_type === 'producer'
           ? db.prepare('SELECT * FROM vendor_profiles WHERE user_id = ?').get(entry.party_user_id)
@@ -1860,19 +1884,40 @@ app.post(
         if (paystackStatus === 'success') {
           db.prepare(
             `UPDATE ledger_entries SET status = 'paid', paid_at = ?, transfer_code = ?, transfer_reference = ?,
-               note = ?, updated_at = ? WHERE id = ?`,
+               otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
           ).run(stamp, transferCode, reference, 'Paid by Paystack transfer.', stamp, entry.id);
-        } else if (paystackStatus === 'failed' || paystackStatus === 'reversed') {
+        } else if (['failed', 'reversed', 'abandoned'].includes(paystackStatus)) {
           db.prepare(
-            `UPDATE ledger_entries SET transfer_code = NULL, transfer_reference = NULL, note = ?, updated_at = ?
-             WHERE id = ?`,
+            `UPDATE ledger_entries SET transfer_code = NULL, transfer_reference = NULL, otp_required = 0,
+               note = ?, updated_at = ? WHERE id = ?`,
           ).run(`Transfer ${paystackStatus}: ${transfer.reason || 'Paystack rejected it'}. You can retry.`, stamp, entry.id);
           results.push({ entryId: entry.id, ok: false, error: `Paystack transfer ${paystackStatus}.` });
           continue;
+        } else if (paystackStatus === 'otp') {
+          db.prepare(
+            `UPDATE ledger_entries SET status = 'processing', transfer_code = ?, transfer_reference = ?,
+               otp_required = 1, note = ?, updated_at = ? WHERE id = ?`,
+          ).run(
+            transferCode,
+            reference,
+            'Paystack needs a one-time code to finish this transfer. Enter the code under Paystack payouts.',
+            stamp,
+            entry.id,
+          );
+          results.push({
+            entryId: entry.id,
+            ok: true,
+            payee: profile.account_name,
+            amount: entry.amount,
+            status: 'otp',
+            requiresOtp: true,
+            transferCode,
+          });
+          break;
         } else {
           db.prepare(
             `UPDATE ledger_entries SET status = 'processing', transfer_code = ?, transfer_reference = ?,
-               note = ?, updated_at = ? WHERE id = ?`,
+               otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
           ).run(transferCode, reference, 'Paystack transfer queued.', stamp, entry.id);
         }
         results.push({
@@ -1894,12 +1939,143 @@ app.post(
       }
     }
     res.json({
-      attempted: entries.length,
-      sent: results.filter((row) => row.ok).length,
+      attempted,
+      sent: results.filter((row) => row.ok && !row.requiresOtp).length,
       failed: results.filter((row) => !row.ok).length,
+      remaining: entries.length - attempted,
+      requiresOtp: results.some((row) => row.requiresOtp),
       results,
       ...overviewForAdmin(),
     });
+  }),
+);
+
+app.post(
+  '/api/admin/payouts/finalize',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    if (!paystackConfigured()) {
+      throw new HttpError(503, 'Paystack is not connected. Add PAYSTACK_SECRET_KEY and restart the server.');
+    }
+    const entryId = Number(req.body?.entryId);
+    const otp = String(req.body?.otp ?? '').replace(/\s+/g, '');
+    if (!Number.isInteger(entryId) || entryId <= 0) {
+      throw new HttpError(400, 'Choose a payout that is waiting for a one-time code.');
+    }
+    if (!/^\d{4,8}$/.test(otp)) {
+      throw new HttpError(400, 'Enter the numeric one-time code from Paystack.');
+    }
+    const entry = db.prepare('SELECT * FROM ledger_entries WHERE id = ?').get(entryId);
+    if (!entry) throw new HttpError(404, 'Payout entry not found.');
+    if (entry.status !== 'processing' || !entry.otp_required) {
+      throw new HttpError(409, 'This payout is not waiting for a one-time code.');
+    }
+    if (!entry.transfer_code) {
+      throw new HttpError(409, 'This payout has no Paystack transfer code. Use Check processing or contact Paystack support.');
+    }
+
+    let transfer;
+    try {
+      transfer = await finalizeTransfer({ transferCode: entry.transfer_code, otp });
+    } catch (error) {
+      const message = error?.message || 'Paystack did not accept the one-time code.';
+      db.prepare('UPDATE ledger_entries SET note = ?, updated_at = ? WHERE id = ?').run(
+        `One-time code not accepted yet: ${message}`,
+        now(),
+        entry.id,
+      );
+      throw new HttpError(error?.paystackStatus === 400 ? 400 : error?.status || 502, message);
+    }
+
+    const status = String(transfer?.status || '').toLowerCase();
+    const stamp = now();
+    const transferCode = transfer?.transfer_code || entry.transfer_code;
+    const transferReference = transfer?.reference || entry.transfer_reference;
+    let result;
+    if (status === 'success') {
+      db.prepare(
+        `UPDATE ledger_entries SET status = 'paid', paid_at = ?, transfer_code = ?, transfer_reference = ?,
+           otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
+      ).run(stamp, transferCode, transferReference, 'Paid by Paystack transfer.', stamp, entry.id);
+      result = { entryId: entry.id, ok: true, status: 'paid', transferCode };
+    } else if (['failed', 'reversed', 'abandoned'].includes(status)) {
+      const reason = transfer?.reason || 'Paystack rejected the transfer';
+      db.prepare(
+        `UPDATE ledger_entries SET status = 'available', transfer_code = NULL, transfer_reference = NULL,
+           otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
+      ).run(`Transfer ${status}: ${reason}. You can retry.`, stamp, entry.id);
+      result = { entryId: entry.id, ok: false, status, error: `Paystack transfer ${status}: ${reason}` };
+    } else if (status === 'otp') {
+      db.prepare(
+        `UPDATE ledger_entries SET transfer_code = ?, transfer_reference = ?, otp_required = 1,
+           note = ?, updated_at = ? WHERE id = ?`,
+      ).run(
+        transferCode,
+        transferReference,
+        'Paystack did not accept that one-time code. Check the code and try again, or resend it.',
+        stamp,
+        entry.id,
+      );
+      result = {
+        entryId: entry.id,
+        ok: false,
+        status: 'otp',
+        error: 'Paystack did not accept that one-time code. Check it and try again.',
+      };
+    } else {
+      db.prepare(
+        `UPDATE ledger_entries SET status = 'processing', transfer_code = ?, transfer_reference = ?,
+           otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
+      ).run(transferCode, transferReference, 'One-time code accepted. Paystack transfer queued.', stamp, entry.id);
+      result = { entryId: entry.id, ok: true, status: status || 'pending', transferCode };
+    }
+
+    const overview = overviewForAdmin();
+    const payee = overview.ledger.find((item) => item.id === entry.id)?.partyName || 'payee';
+    res.json({
+      results: [{ ...result, amount: entry.amount, payee }],
+      requiresOtp: false,
+      ...overview,
+    });
+  }),
+);
+
+app.post(
+  '/api/admin/payouts/resend-otp',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    if (!paystackConfigured()) {
+      throw new HttpError(503, 'Paystack is not connected. Add PAYSTACK_SECRET_KEY and restart the server.');
+    }
+    const entryId = Number(req.body?.entryId);
+    if (!Number.isInteger(entryId) || entryId <= 0) {
+      throw new HttpError(400, 'Choose a payout that is waiting for a one-time code.');
+    }
+    const entry = db.prepare('SELECT * FROM ledger_entries WHERE id = ?').get(entryId);
+    if (!entry) throw new HttpError(404, 'Payout entry not found.');
+    if (entry.status !== 'processing' || !entry.otp_required) {
+      throw new HttpError(409, 'This payout is not waiting for a one-time code.');
+    }
+    if (!entry.transfer_code) {
+      throw new HttpError(409, 'This payout has no Paystack transfer code. Use Check processing or contact Paystack support.');
+    }
+    try {
+      await resendTransferOtp(entry.transfer_code);
+    } catch (error) {
+      throw new HttpError(
+        error?.paystackStatus === 400 ? 400 : error?.status || 502,
+        error?.message || 'Paystack could not resend the one-time code.',
+      );
+    }
+    const stamp = now();
+    const message =
+      'Paystack sent a new one-time code. Check the phone number or email on your Paystack account.';
+    db.prepare('UPDATE ledger_entries SET note = ?, updated_at = ? WHERE id = ?').run(
+      message,
+      stamp,
+      entry.id,
+    );
+    res.json({ ok: true, message, ...overviewForAdmin() });
   }),
 );
 
@@ -1919,23 +2095,40 @@ app.post(
         const stamp = now();
         if (status === 'success') {
           db.prepare(
-            "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, updated_at = ? WHERE id = ?",
+            "UPDATE ledger_entries SET status = 'paid', paid_at = ?, note = ?, otp_required = 0, updated_at = ? WHERE id = ?",
           ).run(stamp, 'Paid by Paystack transfer.', stamp, entry.id);
           results.push({ entryId: entry.id, ok: true, status: 'paid' });
         } else if (['failed', 'reversed', 'abandoned'].includes(status)) {
           db.prepare(
             `UPDATE ledger_entries SET status = 'available', transfer_code = NULL, transfer_reference = NULL,
-               note = ?, updated_at = ? WHERE id = ?`,
+               otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
           ).run(`Transfer ${status}: ${transfer.reason || 'failed'}. You can retry.`, stamp, entry.id);
           results.push({ entryId: entry.id, ok: false, status });
+        } else if (status === 'otp') {
+          db.prepare(
+            `UPDATE ledger_entries SET otp_required = 1, note = ?, updated_at = ? WHERE id = ?`,
+          ).run(
+            'Paystack needs a one-time code to finish this transfer. Enter the code under Paystack payouts.',
+            stamp,
+            entry.id,
+          );
+          results.push({ entryId: entry.id, ok: true, status: 'otp', requiresOtp: true });
         } else {
+          db.prepare(
+            `UPDATE ledger_entries SET otp_required = 0, note = ?, updated_at = ? WHERE id = ?`,
+          ).run('Paystack transfer queued.', stamp, entry.id);
           results.push({ entryId: entry.id, ok: true, status: status || 'pending' });
         }
       } catch (error) {
         results.push({ entryId: entry.id, ok: false, error: error?.message || 'Could not verify transfer.' });
       }
     }
-    res.json({ checked: entries.length, results, ...overviewForAdmin() });
+    res.json({
+      checked: entries.length,
+      requiresOtp: results.some((row) => row.requiresOtp),
+      results,
+      ...overviewForAdmin(),
+    });
   }),
 );
 

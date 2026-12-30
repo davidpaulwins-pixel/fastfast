@@ -17,9 +17,11 @@ import { dashboardPath, useAuth } from '../context/AuthContext';
 import { PAYMENT_LABELS, getCity } from '../data';
 import {
   approveVendor,
+  finalizePayout,
   getAdminOverview,
   refreshPayouts,
   rejectVendor,
+  resendPayoutOtp,
   runPayouts,
   type AdminOverview,
   type LedgerStatus,
@@ -48,6 +50,8 @@ export function AdminDashboard() {
   const [busyVendorId, setBusyVendorId] = useState<number | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [payoutResult, setPayoutResult] = useState<PayoutResult | null>(null);
+  const [otpValues, setOtpValues] = useState<Record<number, string>>({});
+  const [otpBusy, setOtpBusy] = useState<{ entryId: number; action: 'finalize' | 'resend' } | null>(null);
 
   const load = useCallback(async (silent = false) => {
     try {
@@ -81,6 +85,10 @@ export function AdminDashboard() {
   }
   if (!user) return <Navigate to="/login" replace />;
   if (user.role !== 'admin') return <Navigate to={dashboardPath(user.role)} replace />;
+
+  const otpEntries = (overview?.ledger ?? []).filter(
+    (entry) => entry.status === 'processing' && entry.otpRequired,
+  );
 
   async function refresh() {
     setActionError('');
@@ -119,15 +127,88 @@ export function AdminDashboard() {
         prev ? { ...prev, ledgerSummary: result.ledgerSummary, ledger: result.ledger } : prev,
       );
       await load(true);
-      setMessage(
-        kind === 'run'
-          ? `Paystack payout run finished: ${result.sent ?? 0} sent, ${result.failed ?? 0} failed.`
-          : `Checked ${result.checked ?? 0} transfer${result.checked === 1 ? '' : 's'} with Paystack.`,
-      );
+      if (kind === 'run') {
+        const otpOutcome = result.results.find((row) => row.requiresOtp);
+        if (otpOutcome) {
+          setMessage(
+            `Paystack needs a one-time code for payout #${otpOutcome.entryId}. Enter it below to finish that payout.${
+              result.remaining ? ` ${result.remaining} more payout(s) are still ready.` : ''
+            }`,
+          );
+        } else {
+          setMessage(
+            `Paystack payout run finished: ${result.sent ?? 0} sent, ${result.failed ?? 0} failed.${
+              result.remaining ? ` ${result.remaining} left for the next run.` : ''
+            }`,
+          );
+        }
+      } else if (result.results.some((row) => row.requiresOtp)) {
+        setMessage('Paystack still needs a one-time code for one payout. Enter it below.');
+      } else {
+        setMessage(`Checked ${result.checked ?? 0} transfer${result.checked === 1 ? '' : 's'} with Paystack.`);
+      }
     } catch (caught) {
       setActionError(caught instanceof Error ? caught.message : 'Paystack payout request failed.');
     } finally {
       setPayoutBusy(false);
+    }
+  }
+
+  async function handleFinalizeOtp(entryId: number) {
+    const otp = (otpValues[entryId] || '').replace(/\s+/g, '');
+    if (!/^\d{4,8}$/.test(otp)) {
+      setActionError('Enter the numeric one-time code from Paystack.');
+      return;
+    }
+    setOtpBusy({ entryId, action: 'finalize' });
+    setActionError('');
+    setMessage('');
+    setPayoutResult(null);
+    try {
+      const result = await finalizePayout(entryId, otp);
+      setPayoutResult(result);
+      setOverview((prev) =>
+        prev ? { ...prev, ledgerSummary: result.ledgerSummary, ledger: result.ledger } : prev,
+      );
+      setOtpValues((prev) => {
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      await load(true);
+      const outcome = result.results[0];
+      if (outcome?.ok) {
+        setMessage(
+          outcome.status === 'paid'
+            ? `Payout #${entryId} is paid.`
+            : `One-time code accepted. Paystack is processing payout #${entryId}. Use “Check processing” to confirm it.`,
+        );
+      } else {
+        setActionError(outcome?.error || 'Paystack could not finish this payout.');
+      }
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not confirm the one-time code.');
+      await load(true);
+    } finally {
+      setOtpBusy(null);
+    }
+  }
+
+  async function handleResendOtp(entryId: number) {
+    setOtpBusy({ entryId, action: 'resend' });
+    setActionError('');
+    setMessage('');
+    try {
+      const result = await resendPayoutOtp(entryId);
+      setOverview((prev) =>
+        prev ? { ...prev, ledgerSummary: result.ledgerSummary, ledger: result.ledger } : prev,
+      );
+      setMessage(result.message);
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not resend the one-time code.');
+    } finally {
+      setOtpBusy(null);
     }
   }
 
@@ -322,15 +403,25 @@ export function AdminDashboard() {
                   </p>
                 )}
                 <p className="form-note">
-                  Paystack may ask for transfer OTP approval. If a transfer is queued, use “Check
-                  processing” to refresh its status.
+                  If Paystack requires a one-time code (OTP) for transfers, the first payout pauses
+                  under “Paystack is waiting for a one-time code” below. Paystack sends the code to the
+                  phone number or email on your Paystack account. Enter it there to finish the payout.
+                  Use “Resend code” if it does not arrive. To make payouts automatic, turn off transfer
+                  OTP in your Paystack settings.
                 </p>
               </div>
               <div className="payout-panel-actions">
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={payoutBusy || !overview.paystackConfigured}
+                  disabled={
+                    payoutBusy || otpBusy !== null || !overview.paystackConfigured || otpEntries.length > 0
+                  }
+                  title={
+                    otpEntries.length > 0
+                      ? 'Finish the payout waiting for a one-time code first.'
+                      : undefined
+                  }
                   onClick={() => void handlePayouts('run')}
                 >
                   <Banknote size={16} aria-hidden="true" />
@@ -339,21 +430,101 @@ export function AdminDashboard() {
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  disabled={payoutBusy || !overview.paystackConfigured}
+                  disabled={payoutBusy || otpBusy !== null || !overview.paystackConfigured}
                   onClick={() => void handlePayouts('refresh')}
                 >
                   <RefreshCw size={16} aria-hidden="true" /> Check processing
                 </button>
               </div>
             </div>
+            {otpEntries.length > 0 && (
+              <div
+                className="payout-otp-panel"
+                role="region"
+                aria-label="Payouts needing a one-time code"
+              >
+                <strong>Paystack is waiting for a one-time code</strong>
+                <p>
+                  Enter the one-time code (OTP) Paystack sent to the phone number or email on your
+                  Paystack account. If you started this payout before this screen was added, click
+                  “Check processing” first to load the code box. “Send payouts” stays locked until
+                  this payout is finished, so Paystack does not start more codes.
+                </p>
+                {otpEntries.map((entry) => (
+                  <form
+                    className="payout-otp-row"
+                    key={entry.id}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleFinalizeOtp(entry.id);
+                    }}
+                  >
+                    <div className="payout-otp-info">
+                      <span className="order-id">
+                        Entry #{entry.id} · {entry.orderId}
+                      </span>
+                      <strong>
+                        {formatNaira(entry.amount)} to {entry.partyName}
+                      </strong>
+                      {entry.note && <small className="table-note">{entry.note}</small>}
+                    </div>
+                    <div className="payout-otp-controls">
+                      <label className="field payout-otp-field">
+                        <span>One-time code</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={10}
+                          placeholder="6-digit code"
+                          aria-label={`One-time code for payout ${entry.id}`}
+                          value={otpValues[entry.id] ?? ''}
+                          onChange={(event) => {
+                            setOtpValues((prev) => ({
+                              ...prev,
+                              [entry.id]: event.target.value.replace(/[^\d\s]/g, ''),
+                            }));
+                            setActionError('');
+                          }}
+                          disabled={otpBusy !== null || payoutBusy}
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={otpBusy !== null || payoutBusy}
+                      >
+                        {otpBusy?.entryId === entry.id && otpBusy.action === 'finalize'
+                          ? 'Confirming…'
+                          : 'Confirm payout'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={otpBusy !== null || payoutBusy}
+                        onClick={() => void handleResendOtp(entry.id)}
+                      >
+                        {otpBusy?.entryId === entry.id && otpBusy.action === 'resend'
+                          ? 'Sending…'
+                          : 'Resend code'}
+                      </button>
+                    </div>
+                  </form>
+                ))}
+              </div>
+            )}
             {payoutResult && payoutResult.results.length > 0 && (
               <ul className="payout-results">
                 {payoutResult.results.map((result) => (
                   <li key={`${result.entryId}-${result.ok ? 'ok' : 'fail'}`} className={result.ok ? 'ok' : 'fail'}>
                     {result.ok
-                      ? `Entry #${result.entryId}: ${formatNaira(result.amount ?? 0)} to ${
-                          result.payee ?? 'payee'
-                        } · ${result.status ?? 'sent'}`
+                      ? result.requiresOtp
+                        ? `Entry #${result.entryId}: ${formatNaira(result.amount ?? 0)} to ${
+                            result.payee ?? 'payee'
+                          } waits for a one-time code from Paystack.`
+                        : `Entry #${result.entryId}: ${formatNaira(result.amount ?? 0)} to ${
+                            result.payee ?? 'payee'
+                          } · ${result.status ?? 'sent'}`
                       : `Entry #${result.entryId}: ${result.error ?? 'failed'}`}
                   </li>
                 ))}
@@ -459,6 +630,9 @@ export function AdminDashboard() {
                           <span className={`ledger-chip ledger-${entry.status}`}>
                             {LEDGER_LABELS[entry.status]}
                           </span>
+                          {entry.otpRequired && (
+                            <small className="table-note">Needs one-time code</small>
+                          )}
                         </td>
                         <td className="num-col">
                           <strong>{formatNaira(entry.amount)}</strong>

@@ -1,4 +1,5 @@
 import {
+  Droplets,
   HeartPulse,
   LayoutGrid,
   Package,
@@ -21,6 +22,7 @@ const ICONS: Record<string, LucideIcon> = {
   fashion: Shirt,
   beauty: Sparkles,
   health: HeartPulse,
+  soap: Droplets,
   transport: Send,
   package: Package,
 };

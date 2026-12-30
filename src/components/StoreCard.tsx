@@ -24,10 +24,14 @@ export function StoreCard({ store }: { store: Store }) {
         </div>
         <p className="store-tagline">{store.tagline}</p>
         <div className="store-meta">
-          <span>
-            <Star size={14} fill="currentColor" aria-hidden="true" /> {store.rating.toFixed(1)} (
-            {store.reviews.toLocaleString('en-NG')})
-          </span>
+          {store.reviews > 0 ? (
+            <span>
+              <Star size={14} fill="currentColor" aria-hidden="true" /> {store.rating.toFixed(1)} (
+              {store.reviews.toLocaleString('en-NG')})
+            </span>
+          ) : (
+            <span>New vendor</span>
+          )}
           <span>
             <Clock size={14} aria-hidden="true" /> {store.prepMins} min
           </span>

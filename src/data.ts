@@ -192,6 +192,14 @@ export const CATEGORIES: {
     tint: '#E4EEF9',
     color: '#1E4F8F',
   },
+  {
+    id: 'soap',
+    label: 'DSV Soap',
+    short: 'Soap',
+    blurb: 'Liquid soap by the litre from DSV Soap.',
+    tint: '#E2F3F7',
+    color: '#0E6A82',
+  },
 ];
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
@@ -209,7 +217,11 @@ export const STORE_KIND_LABEL: Record<StoreKind, string> = {
   fashion: 'Fashion label',
   beauty: 'Beauty brand',
   health: 'Pharmacy',
+  soap: 'Soap vendor',
 };
+
+/** The only soap vendor for now. */
+export const DSV_SOAP_PHONE = '08146213519';
 
 export const STORES: Store[] = [
   // ---------- Nationwide restaurants ----------
@@ -804,6 +816,21 @@ export const STORES: Store[] = [
     emoji: '💊',
     accent: '#0F766E',
     badge: 'Licensed pharmacy',
+  },
+  {
+    id: 'dsv-soap',
+    name: 'DSV Soap',
+    kind: 'soap',
+    tagline: 'Liquid soap sold by the litre. The only soap vendor for now.',
+    cities: CITY_IDS,
+    area: 'Nationwide',
+    rating: 0,
+    reviews: 0,
+    prepMins: 30,
+    emoji: '🧼',
+    accent: '#0E6A82',
+    badge: 'Only soap vendor',
+    phone: DSV_SOAP_PHONE,
   },
 ];
 
@@ -1704,6 +1731,53 @@ export const PRODUCTS: Product[] = [
     reviews: 110,
     prepMins: 30,
     tags: ['vitamins', 'immunity', 'wellness'],
+  },
+
+  // ---------- DSV Soap (only soap vendor for now) ----------
+  {
+    id: 'dsv-liquid-soap-1l',
+    storeId: 'dsv-soap',
+    name: 'DSV Liquid Soap · 1 Litre',
+    description:
+      'Multi-purpose liquid soap from DSV Soap, sold by the litre. Choose 1, 5 or 10 litres, then set how many you need.',
+    price: 1500,
+    category: 'soap',
+    image: '',
+    rating: 0,
+    reviews: 0,
+    prepMins: 30,
+    tags: ['soap', 'liquid soap', 'dsv soap', 'dsv', '1 litre', 'laundry', 'hand wash', 'dish wash'],
+    unit: 'litre',
+  },
+  {
+    id: 'dsv-liquid-soap-5l',
+    storeId: 'dsv-soap',
+    name: 'DSV Liquid Soap · 5 Litres',
+    description:
+      'Five litres of DSV multi-purpose liquid soap for laundry, dishes and everyday cleaning. Sold by the litre.',
+    price: 6500,
+    category: 'soap',
+    image: '',
+    rating: 0,
+    reviews: 0,
+    prepMins: 30,
+    tags: ['soap', 'liquid soap', 'dsv soap', 'dsv', '5 litres', 'laundry', 'bulk', 'hand wash'],
+    unit: 'litre',
+  },
+  {
+    id: 'dsv-liquid-soap-10l',
+    storeId: 'dsv-soap',
+    name: 'DSV Liquid Soap · 10 Litres',
+    description:
+      'Ten litres of DSV multi-purpose liquid soap for busy homes and small businesses. Sold by the litre.',
+    price: 12000,
+    category: 'soap',
+    image: '',
+    rating: 0,
+    reviews: 0,
+    prepMins: 30,
+    tags: ['soap', 'liquid soap', 'dsv soap', 'dsv', '10 litres', 'laundry', 'bulk', 'hand wash'],
+    unit: 'litre',
   },
 ];
 

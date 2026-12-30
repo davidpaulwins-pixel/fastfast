@@ -3,6 +3,7 @@ services:
     name: fastfast
     runtime: node
     plan: starter
+    region: frankfurt
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -15,10 +16,6 @@ services:
         value: "1"
       - key: DATA_DIR
         value: /var/data
-      - key: APP_URL
-        sync: false
-      - key: PAYSTACK_SECRET_KEY
-        sync: false
       - key: ADMIN_EMAIL
         value: admin@fastfast.ng
       - key: ADMIN_PASSWORD

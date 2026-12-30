@@ -19,6 +19,7 @@ import { useStore } from '../context/StoreContext';
 import {
   CATEGORIES,
   CITIES,
+  DSV_SOAP_PHONE,
   PRODUCT_MAP,
   STORES,
   popularForCity,
@@ -56,9 +57,16 @@ export function Home() {
   const homeProducts = useMemo(
     () =>
       cityProducts
-        .filter((product) => !['food', 'appliances'].includes(product.category))
+        .filter((product) => !['food', 'appliances', 'soap'].includes(product.category))
         .sort((a, b) => Number(Boolean(b.popular)) - Number(Boolean(a.popular)) || b.rating - a.rating)
         .slice(0, 4),
+    [cityProducts],
+  );
+  const soapProducts = useMemo(
+    () =>
+      cityProducts
+        .filter((product) => product.category === 'soap')
+        .sort((a, b) => a.price - b.price),
     [cityProducts],
   );
 
@@ -99,9 +107,12 @@ export function Home() {
               <br />
               <span>Delivered today.</span>
             </h1>
+            <p className="hero-slogan">
+              From the comfort of your home. Don’t stress — stress is for us.
+            </p>
             <p className="hero-lead">
               Jollof from a local kitchen, a fridge from an authorised showroom, furniture for the
-              new flat, or a parcel across town. One app, one day.
+              new flat, soap by the litre, or a parcel across town. One app, one day.
             </p>
 
             <form className="hero-search" onSubmit={submitSearch} role="search">
@@ -110,7 +121,7 @@ export function Home() {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search jollof, LG TV, sofa, suya..."
+                placeholder="Search jollof, LG TV, sofa, soap..."
                 aria-label="Search products and stores"
               />
               <button type="submit" className="btn btn-primary">
@@ -120,7 +131,7 @@ export function Home() {
 
             <div className="hero-tags">
               <span>Popular:</span>
-              {['Jollof rice', 'LG TV', 'Sofa', 'Suya'].map((term) => (
+              {['Jollof rice', 'LG TV', 'Sofa', 'Soap'].map((term) => (
                 <button
                   key={term}
                   type="button"
@@ -338,6 +349,31 @@ export function Home() {
         </div>
         <div className="product-grid">
           {homeProducts.map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+        </div>
+      </section>
+
+      <section className="section container">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">New · DSV Soap</span>
+            <h2>Soap, by the litre. Straight to your door.</h2>
+            <p>Choose 1, 5 or 10 litres of DSV liquid soap, then set how many you need.</p>
+          </div>
+          <Link to="/market?category=soap" className="text-link">
+            Shop all soap <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        </div>
+        <div className="soap-notice" role="note">
+          <strong>Heads up:</strong>
+          <span>
+            Vendors and the soap section will fully be ready soon. For now, DSV Soap is the only
+            soap vendor. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>.
+          </span>
+        </div>
+        <div className="product-grid">
+          {soapProducts.map((product) => (
             <ProductCard key={product.id} product={product} />
           ))}
         </div>

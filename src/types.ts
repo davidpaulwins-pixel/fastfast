@@ -5,7 +5,8 @@ export type CategoryId =
   | 'groceries'
   | 'fashion'
   | 'beauty'
-  | 'health';
+  | 'health'
+  | 'soap';
 
 export type StoreKind =
   | 'restaurant'
@@ -15,7 +16,8 @@ export type StoreKind =
   | 'grocery'
   | 'fashion'
   | 'beauty'
-  | 'health';
+  | 'health'
+  | 'soap';
 
 export type Speed = 'standard' | 'express';
 export type PaymentMethod = 'transfer' | 'card' | 'cod';
@@ -44,6 +46,7 @@ export interface Store {
   accent: string;
   local?: boolean;
   badge?: string;
+  phone?: string;
 }
 
 export interface Product {

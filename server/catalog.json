@@ -993,6 +993,32 @@
       "emoji": "💊",
       "accent": "#0F766E",
       "badge": "Licensed pharmacy"
+    },
+    {
+      "id": "dsv-soap",
+      "name": "DSV Soap",
+      "kind": "soap",
+      "tagline": "Liquid soap sold by the litre. The only soap vendor for now.",
+      "cities": [
+        "lagos",
+        "abuja",
+        "ph",
+        "ibadan",
+        "kano",
+        "enugu",
+        "benin",
+        "kaduna",
+        "owerri",
+        "jos"
+      ],
+      "area": "Nationwide",
+      "rating": 0,
+      "reviews": 0,
+      "prepMins": 30,
+      "emoji": "🧼",
+      "accent": "#0E6A82",
+      "badge": "Only soap vendor",
+      "phone": "08146213519"
     }
   ],
   "products": [
@@ -2152,6 +2178,75 @@
         "immunity",
         "wellness"
       ]
+    },
+    {
+      "id": "dsv-liquid-soap-1l",
+      "storeId": "dsv-soap",
+      "name": "DSV Liquid Soap · 1 Litre",
+      "description": "Multi-purpose liquid soap from DSV Soap, sold by the litre. Choose 1, 5 or 10 litres, then set how many you need.",
+      "price": 1500,
+      "category": "soap",
+      "image": "",
+      "rating": 0,
+      "reviews": 0,
+      "prepMins": 30,
+      "tags": [
+        "soap",
+        "liquid soap",
+        "dsv soap",
+        "dsv",
+        "1 litre",
+        "laundry",
+        "hand wash",
+        "dish wash"
+      ],
+      "unit": "litre"
+    },
+    {
+      "id": "dsv-liquid-soap-5l",
+      "storeId": "dsv-soap",
+      "name": "DSV Liquid Soap · 5 Litres",
+      "description": "Five litres of DSV multi-purpose liquid soap for laundry, dishes and everyday cleaning. Sold by the litre.",
+      "price": 6500,
+      "category": "soap",
+      "image": "",
+      "rating": 0,
+      "reviews": 0,
+      "prepMins": 30,
+      "tags": [
+        "soap",
+        "liquid soap",
+        "dsv soap",
+        "dsv",
+        "5 litres",
+        "laundry",
+        "bulk",
+        "hand wash"
+      ],
+      "unit": "litre"
+    },
+    {
+      "id": "dsv-liquid-soap-10l",
+      "storeId": "dsv-soap",
+      "name": "DSV Liquid Soap · 10 Litres",
+      "description": "Ten litres of DSV multi-purpose liquid soap for busy homes and small businesses. Sold by the litre.",
+      "price": 12000,
+      "category": "soap",
+      "image": "",
+      "rating": 0,
+      "reviews": 0,
+      "prepMins": 30,
+      "tags": [
+        "soap",
+        "liquid soap",
+        "dsv soap",
+        "dsv",
+        "10 litres",
+        "laundry",
+        "bulk",
+        "hand wash"
+      ],
+      "unit": "litre"
     }
   ]
 }
