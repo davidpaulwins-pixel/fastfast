@@ -1,8 +1,10 @@
+# Demo setup: free plan without a disk. Orders and accounts reset when the service restarts.
+# Switch to plan: starter and add the disk back before taking real orders.
 services:
   - type: web
     name: fastfast
     runtime: node
-    plan: starter
+    plan: free
     region: frankfurt
     buildCommand: npm ci && npm run build
     startCommand: npm start
@@ -14,8 +16,6 @@ services:
         value: production
       - key: SERVE_STATIC
         value: "1"
-      - key: DATA_DIR
-        value: /var/data
       - key: ADMIN_EMAIL
         value: admin@fastfast.ng
       - key: ADMIN_PASSWORD
@@ -24,7 +24,3 @@ services:
         value: "false"
       - key: COOKIE_SECURE
         value: "true"
-    disk:
-      name: fastfast-data
-      mountPath: /var/data
-      sizeGB: 1
