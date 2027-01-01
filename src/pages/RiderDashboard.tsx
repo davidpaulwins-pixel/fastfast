@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Banknote,
+  Bell,
+  BellRing,
   Bike,
+  CheckCheck,
   CheckCircle2,
   Clock,
   LogOut,
+  MapPin,
+  Megaphone,
   Phone,
   RefreshCw,
   Wallet,
@@ -20,13 +25,16 @@ import {
   deliverRiderJob,
   getRiderGroceryRequests,
   getRiderJobs,
+  getRiderOpportunities,
   getRiderSummary,
+  markRiderAlertsRead,
   updateRiderJobStatus,
   updateRiderLocation,
   type GroceryRequests,
   type LedgerEntry,
   type RiderJob,
   type RiderJobs,
+  type RiderOpportunities,
   type RiderSummary,
 } from '../lib/api';
 import { formatDate, formatNaira } from '../lib/format';
@@ -42,6 +50,15 @@ const LEDGER_LABELS: Record<LedgerEntry['status'], string> = {
 
 const EMPTY_JOBS: RiderJobs = { available: [], mine: [], completed: [] };
 const EMPTY_GROCERY: GroceryRequests = { pending: [], mine: [], completed: [] };
+const EMPTY_OPPORTUNITIES: RiderOpportunities = {
+  profile: { cityId: '', cityName: '', bikeNumber: '' },
+  opportunities: [],
+  counts: { deliveryJobs: 0, groceryErrands: 0, total: 0 },
+  potentialEarnings: 0,
+  alerts: [],
+  unreadCount: 0,
+  updatedAt: '',
+};
 
 function riderJobLabel(job: RiderJob): string {
   if (job.status === 'rider_assigned') return 'Go to pickup';
@@ -125,6 +142,16 @@ export function RiderDashboard() {
   const [jobs, setJobs] = useState<RiderJobs>(EMPTY_JOBS);
   const [groceryRequests, setGroceryRequests] = useState<GroceryRequests>(EMPTY_GROCERY);
   const [summary, setSummary] = useState<RiderSummary | null>(null);
+  const [opportunities, setOpportunities] = useState<RiderOpportunities>(EMPTY_OPPORTUNITIES);
+  const [alertsEnabled, setAlertsEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem('fastfast_rider_alerts') === 'on';
+    } catch {
+      return false;
+    }
+  });
+  const [alertNote, setAlertNote] = useState('');
+  const [alertsBusy, setAlertsBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -139,17 +166,20 @@ export function RiderDashboard() {
   const [locationError, setLocationError] = useState<Record<string, string>>({});
   const watchRef = useRef<number | null>(null);
   const lastSentRef = useRef(0);
+  const seenAlertIdsRef = useRef<Set<number> | null>(null);
 
   const load = useCallback(async (silent = false) => {
     try {
-      const [jobsResult, summaryResult, groceryResult] = await Promise.all([
+      const [jobsResult, summaryResult, groceryResult, opportunitiesResult] = await Promise.all([
         getRiderJobs(),
         getRiderSummary(),
         getRiderGroceryRequests(),
+        getRiderOpportunities(),
       ]);
       setJobs(jobsResult);
       setSummary(summaryResult);
       setGroceryRequests(groceryResult);
+      setOpportunities(opportunitiesResult);
       setError('');
     } catch (caught) {
       if (!silent) {
@@ -163,9 +193,33 @@ export function RiderDashboard() {
   useEffect(() => {
     if (!user || user.role !== 'rider') return;
     void load();
-    const timer = window.setInterval(() => void load(true), 15000);
+    const timer = window.setInterval(() => void load(true), 10000);
     return () => window.clearInterval(timer);
   }, [user, load]);
+
+  useEffect(() => {
+    const alerts = opportunities.alerts;
+    if (seenAlertIdsRef.current === null) {
+      seenAlertIdsRef.current = new Set(alerts.map((alert) => alert.id));
+      return;
+    }
+    const seen = seenAlertIdsRef.current;
+    const fresh = alerts.filter((alert) => !seen.has(alert.id));
+    for (const alert of fresh) seen.add(alert.id);
+    if (fresh.length === 0) return;
+    if (alertsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+      for (const alert of fresh.slice(0, 3)) {
+        try {
+          new Notification(alert.title, {
+            body: alert.message,
+            tag: `fastfast-rider-alert-${alert.id}`,
+          });
+        } catch {
+          // The in-app alert list still shows the new opportunity.
+        }
+      }
+    }
+  }, [opportunities.alerts, alertsEnabled]);
 
   useEffect(() => {
     return () => {
@@ -333,6 +387,54 @@ export function RiderDashboard() {
     }
   }
 
+  async function enableAlerts() {
+    if (!('Notification' in window)) {
+      setAlertNote('This browser does not support notifications. New alerts still show here.');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setAlertNote('Notifications are blocked in your browser settings. New alerts still show here.');
+      return;
+    }
+    const permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+    if (permission === 'granted') {
+      try {
+        window.localStorage.setItem('fastfast_rider_alerts', 'on');
+      } catch {
+        // Storage can be blocked in private mode. Alerts still work on this page.
+      }
+      setAlertsEnabled(true);
+      setAlertNote('Browser alerts are on. Keep this page open to get alerts for new jobs.');
+    } else {
+      setAlertNote('Notifications were not allowed. New alerts still show here.');
+    }
+  }
+
+  function disableAlerts() {
+    try {
+      window.localStorage.setItem('fastfast_rider_alerts', 'off');
+    } catch {
+      // Ignore storage failure.
+    }
+    setAlertsEnabled(false);
+    setAlertNote('Browser alerts are off. New alerts still show here.');
+  }
+
+  async function markAlertsRead() {
+    setAlertsBusy(true);
+    try {
+      await markRiderAlertsRead();
+      await load(true);
+    } catch (caught) {
+      setAlertNote(caught instanceof Error ? caught.message : 'Could not mark alerts as read.');
+    } finally {
+      setAlertsBusy(false);
+    }
+  }
+
   async function handleLogout() {
     await logout();
     navigate('/login', { replace: true });
@@ -427,6 +529,155 @@ export function RiderDashboard() {
               through Paystack by FASTFAST admin.
             </span>
           </div>
+
+          <section className="dash-section opportunities-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">
+                  <Megaphone size={15} aria-hidden="true" /> Transport opportunities
+                </span>
+                <h2>Opportunities in {cityName}</h2>
+              </div>
+              <span className="dash-count">
+                {opportunities.counts.total} open
+              </span>
+            </div>
+            <div className="opportunity-stats">
+              <div className="opportunity-stat">
+                <small>Delivery jobs</small>
+                <strong>{opportunities.counts.deliveryJobs}</strong>
+              </div>
+              <div className="opportunity-stat">
+                <small>Grocery errands</small>
+                <strong>{opportunities.counts.groceryErrands}</strong>
+              </div>
+              <div className="opportunity-stat">
+                <small>Open delivery earnings</small>
+                <strong>{formatNaira(opportunities.potentialEarnings)}</strong>
+              </div>
+            </div>
+            <div className="rider-alert-panel">
+              <div className="rider-alert-head">
+                <span className="rider-alert-icon">
+                  <BellRing size={18} aria-hidden="true" />
+                </span>
+                <div>
+                  <strong>Job alerts</strong>
+                  <small>
+                    {alertsEnabled
+                      ? 'Browser alerts are on. New opportunities alert you while this page is open.'
+                      : 'Turn on alerts to hear about new transport jobs in your city.'}
+                  </small>
+                </div>
+                {alertsEnabled ? (
+                  <button type="button" className="btn btn-ghost" onClick={disableAlerts}>
+                    <Bell size={15} aria-hidden="true" /> Turn off alerts
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-primary" onClick={() => void enableAlerts()}>
+                    <Bell size={15} aria-hidden="true" /> Enable alerts
+                  </button>
+                )}
+              </div>
+              {alertNote && <p className="dash-action-note">{alertNote}</p>}
+              {opportunities.alerts.length === 0 ? (
+                <p className="dash-action-note">
+                  No alerts yet. New transport jobs and grocery errands in {cityName} appear here.
+                </p>
+              ) : (
+                <ul className="rider-alert-list">
+                  {opportunities.alerts.slice(0, 5).map((alert) => (
+                    <li
+                      key={alert.id}
+                      className={alert.readAt ? 'rider-alert-read' : 'rider-alert-unread'}
+                    >
+                      <span className="alert-dot" aria-hidden="true" />
+                      <div>
+                        <strong>{alert.title}</strong>
+                        <small>{alert.message}</small>
+                        <small>{formatDate(alert.createdAt)}</small>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {opportunities.unreadCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={alertsBusy}
+                  onClick={() => void markAlertsRead()}
+                >
+                  <CheckCheck size={15} aria-hidden="true" />{' '}
+                  {alertsBusy ? 'Saving…' : `Mark all read (${opportunities.unreadCount})`}
+                </button>
+              )}
+            </div>
+            {opportunities.opportunities.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No transport opportunities right now.</h3>
+                <p>New delivery jobs and grocery errands appear here. Keep this page open.</p>
+              </div>
+            ) : (
+              <div className="opportunity-grid">
+                {opportunities.opportunities.map((opportunity) => (
+                  <article className="dash-card opportunity-card" key={opportunity.key}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span
+                          className={`status-pill ${opportunity.kind === 'delivery_job' ? 'status-pending' : 'status-paid'}`}
+                        >
+                          {opportunity.kind === 'delivery_job' ? 'Delivery' : 'Grocery errand'}
+                        </span>
+                        <span className="order-id">{opportunity.refId}</span>
+                        <span className="order-date">{formatDate(opportunity.createdAt)}</span>
+                      </div>
+                      {opportunity.earnings !== null && (
+                        <div className="job-earnings">
+                          <small>You earn</small>
+                          <strong>{formatNaira(opportunity.earnings)}</strong>
+                        </div>
+                      )}
+                    </div>
+                    <div className="dash-card-body">
+                      <strong>{opportunity.title}</strong>
+                      <p className="opportunity-route">
+                        <MapPin size={14} aria-hidden="true" /> {opportunity.summary}
+                      </p>
+                      {opportunity.collectsCash && (
+                        <span className="chip chip-cash">
+                          <Banknote size={14} aria-hidden="true" /> Collect{' '}
+                          {formatNaira(opportunity.cashAmount)} cash
+                        </span>
+                      )}
+                      <div className="dash-actions">
+                        {opportunity.kind === 'delivery_job' ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyJobId === opportunity.refId}
+                            onClick={() => void acceptJob(opportunity.refId)}
+                          >
+                            {busyJobId === opportunity.refId ? 'Accepting…' : 'Accept job'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyGroceryId === opportunity.refId}
+                            onClick={() => void acceptGrocery(opportunity.refId)}
+                          >
+                            {busyGroceryId === opportunity.refId ? 'Accepting…' : 'Accept errand'}
+                          </button>
+                        )}
+                        <span className="dash-action-note">Full details show after you accept.</span>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
           <section className="dash-section">
             <div className="section-head small-head">

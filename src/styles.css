@@ -7859,3 +7859,170 @@ input[type='search']::-webkit-search-cancel-button {
     margin-left: 0;
   }
 }
+
+/* Rider transport opportunities and job alerts */
+.opportunity-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.opportunity-stat {
+  padding: 14px 16px;
+  border: 1px solid rgba(11, 61, 46, 0.1);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.opportunity-stat small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.76rem;
+  margin-bottom: 4px;
+}
+
+.opportunity-stat strong {
+  color: var(--green-900);
+  font-size: 1.25rem;
+}
+
+.rider-alert-panel {
+  padding: 16px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(255, 107, 44, 0.22);
+  border-radius: 18px;
+  background: var(--orange-soft);
+}
+
+.rider-alert-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.rider-alert-head > div {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rider-alert-head strong {
+  color: var(--green-900);
+}
+
+.rider-alert-head small {
+  color: #5a4a3d;
+  font-size: 0.8rem;
+}
+
+.rider-alert-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--orange-deep);
+}
+
+.rider-alert-panel .dash-action-note {
+  display: block;
+  margin-top: 10px;
+}
+
+.rider-alert-list {
+  list-style: none;
+  margin: 12px 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.rider-alert-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.rider-alert-list li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rider-alert-list strong {
+  color: var(--green-900);
+  font-size: 0.88rem;
+}
+
+.rider-alert-list small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.alert-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+.rider-alert-read {
+  opacity: 0.72;
+}
+
+.rider-alert-read .alert-dot {
+  background: #b9c3be;
+}
+
+.opportunity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.opportunity-card .dash-card-body > strong {
+  color: var(--green-900);
+}
+
+.opportunity-route {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 10px;
+  color: #35433c;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.opportunity-route svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--orange-deep);
+}
+
+@media (max-width: 760px) {
+  .opportunity-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .opportunity-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rider-alert-head .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

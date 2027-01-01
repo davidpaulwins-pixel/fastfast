@@ -212,6 +212,47 @@ export interface RiderSummary {
   entries: LedgerEntry[];
 }
 
+export interface RiderOpportunity {
+  key: string;
+  kind: 'delivery_job' | 'grocery_errand';
+  refId: string;
+  title: string;
+  summary: string;
+  area: string;
+  earnings: number | null;
+  collectsCash: boolean;
+  cashAmount: number;
+  createdAt: string;
+}
+
+export interface RiderAlert {
+  id: number;
+  kind: 'delivery_job' | 'grocery_errand';
+  refId: string;
+  title: string;
+  message: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface RiderOpportunities {
+  profile: {
+    cityId: string;
+    cityName: string;
+    bikeNumber: string;
+  };
+  opportunities: RiderOpportunity[];
+  counts: {
+    deliveryJobs: number;
+    groceryErrands: number;
+    total: number;
+  };
+  potentialEarnings: number;
+  alerts: RiderAlert[];
+  unreadCount: number;
+  updatedAt: string;
+}
+
 export interface PendingVendor {
   id: number;
   fullName: string;
@@ -1060,6 +1101,9 @@ export const updateRiderLocation = (orderId: string, lat: number, lng: number) =
     { method: 'POST', body: { lat, lng } },
   );
 export const getRiderSummary = () => api<RiderSummary>('/rider/summary');
+export const getRiderOpportunities = () => api<RiderOpportunities>('/rider/opportunities');
+export const markRiderAlertsRead = () =>
+  api<{ ok: true; marked: number }>('/rider/alerts/read', { method: 'POST' });
 export const getRiderGroceryRequests = () => api<GroceryRequests>('/rider/grocery-requests');
 export const acceptRiderGroceryRequest = (requestId: string) =>
   api<{ request: ServiceRequest }>(`/rider/grocery-requests/${encodeURIComponent(requestId)}/accept`, {

@@ -426,6 +426,20 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_venue_documents_owner ON venue_documents(venue_user_id);
   CREATE INDEX IF NOT EXISTS idx_venue_listings_status ON venue_listings(status, created_at);
   CREATE INDEX IF NOT EXISTS idx_venue_bookings_venue ON venue_bookings(venue_user_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS rider_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rider_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    alert_key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('delivery_job', 'grocery_errand')),
+    ref_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    UNIQUE(rider_user_id, alert_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_rider_alerts_rider ON rider_alerts(rider_user_id, read_at, created_at);
 `);
 
 /* Existing databases need the OTP flag column added once. */
@@ -2777,6 +2791,142 @@ app.get(
       balance: balanceFromEntries(entries),
       entries,
     });
+  }),
+);
+
+app.get(
+  '/api/rider/opportunities',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const cityName = CITY_MAP[profile.city_id]?.name || profile.city_id;
+    const orderRows = db
+      .prepare(
+        `SELECT * FROM orders
+         WHERE city_id = ? AND fulfillment_status = 'ready_for_pickup'
+           AND rider_user_id IS NULL AND payment_status IN ('paid', 'cod')
+         ORDER BY created_at ASC LIMIT 50`,
+      )
+      .all(profile.city_id);
+    const groceryRows = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE service_type = 'groceries' AND city_id = ? AND status = 'pending'
+           AND provider_user_id IS NULL
+         ORDER BY created_at ASC LIMIT 50`,
+      )
+      .all(profile.city_id);
+    const jobs = orderRows.map(jobForRider);
+    const groceries = groceryRows.map(serviceRequestView);
+    const stamp = now();
+    const insertAlert = db.prepare(
+      `INSERT OR IGNORE INTO rider_alerts
+         (rider_user_id, alert_key, kind, ref_id, title, message, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const opportunities = [];
+    for (const job of jobs) {
+      const shipment = job.lines.find((line) => line.kind === 'shipment' && line.shipment)?.shipment;
+      const pickup = shipment
+        ? shipment.pickupAddress
+        : job.stores.map((store) => STORE_MAP[store.storeId]?.name || store.storeName).join(' · ') ||
+          'Store pickup';
+      const dropoff = shipment
+        ? shipment.dropoffAddress
+        : `${job.customer.area}${job.customer.landmark ? ` · ${job.customer.landmark}` : ''}`;
+      const earning = `₦${Number(job.earnings || 0).toLocaleString('en-NG')}`;
+      insertAlert.run(
+        req.user.id,
+        `job:${job.id}`,
+        'delivery_job',
+        job.id,
+        `New delivery job ${job.id}`,
+        `Pick up: ${pickup}. Drop off: ${dropoff}. You earn ${earning}.`,
+        job.createdAt || stamp,
+      );
+      opportunities.push({
+        key: `job:${job.id}`,
+        kind: 'delivery_job',
+        refId: job.id,
+        title: `Delivery job ${job.id}`,
+        summary: `${pickup} → ${dropoff}`,
+        area: shipment ? job.cityName : job.customer.area,
+        earnings: job.earnings,
+        collectsCash: job.collectsCash,
+        cashAmount: job.cashAmount,
+        createdAt: job.createdAt,
+      });
+    }
+    for (const request of groceries) {
+      const address = request.details?.address || 'Customer address';
+      const list = String(request.details?.list || 'Grocery list');
+      insertAlert.run(
+        req.user.id,
+        `grocery:${request.id}`,
+        'grocery_errand',
+        request.id,
+        `New grocery errand ${request.id}`,
+        `${request.customer.fullName} needs groceries in ${cityName}. Address: ${address}.`,
+        request.createdAt || stamp,
+      );
+      opportunities.push({
+        key: `grocery:${request.id}`,
+        kind: 'grocery_errand',
+        refId: request.id,
+        title: `Grocery errand ${request.id}`,
+        summary: list.length > 110 ? `${list.slice(0, 110)}…` : list,
+        area: address,
+        earnings: null,
+        collectsCash: false,
+        cashAmount: 0,
+        createdAt: request.createdAt,
+      });
+    }
+    const alertRows = db
+      .prepare(
+        `SELECT * FROM rider_alerts WHERE rider_user_id = ?
+         ORDER BY created_at DESC, id DESC LIMIT 30`,
+      )
+      .all(req.user.id);
+    const alerts = alertRows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      refId: row.ref_id,
+      title: row.title,
+      message: row.message,
+      createdAt: row.created_at,
+      readAt: row.read_at,
+    }));
+    res.json({
+      profile: {
+        cityId: profile.city_id,
+        cityName,
+        bikeNumber: profile.bike_number,
+      },
+      opportunities,
+      counts: {
+        deliveryJobs: jobs.length,
+        groceryErrands: groceries.length,
+        total: jobs.length + groceries.length,
+      },
+      potentialEarnings: jobs.reduce((sum, job) => sum + Number(job.earnings || 0), 0),
+      alerts,
+      unreadCount: alerts.filter((alert) => !alert.readAt).length,
+      updatedAt: stamp,
+    });
+  }),
+);
+
+app.post(
+  '/api/rider/alerts/read',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const stamp = now();
+    const result = db
+      .prepare('UPDATE rider_alerts SET read_at = ? WHERE rider_user_id = ? AND read_at IS NULL')
+      .run(stamp, req.user.id);
+    res.json({ ok: true, marked: result.changes });
   }),
 );
 
