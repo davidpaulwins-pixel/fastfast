@@ -13,6 +13,7 @@ const FALLBACK_EMOJI: Record<CategoryId, string> = {
   health: '💊',
   soap: '🧼',
   accessories: '🛍️',
+  baby: '🍼',
 };
 
 interface SmartImageProps {

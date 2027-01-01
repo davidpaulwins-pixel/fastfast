@@ -50,6 +50,11 @@ const PROVIDER_TYPES = ['barber', 'hair_salon', 'nail_salon', 'car_wash', 'mecha
 const ALL_SERVICE_TYPES = [...PROVIDER_TYPES, 'groceries'];
 const PROPERTY_FEE = 150000;
 const PROPERTY_SUCCESS_RATE = 0.01;
+const BRAND_FEE_RATE = 0.1;
+const BRAND_PRODUCT_CATEGORIES = ['clothing', 'accessories'];
+const VENUE_TYPES = ['event_hall', 'garden', 'rooftop', 'hall', 'other'];
+const VENUE_DOCUMENT_KINDS = ['government_id', 'ownership_proof', 'business_proof'];
+const VENUE_EVENT_TYPES = ['birthday', 'wedding', 'party', 'meeting', 'other'];
 const PROOF_CONTACTS = '07048114243, 08146213519 or davipaulwins@gmail.com';
 
 const SESSION_COOKIE = 'fastfast_session';
@@ -75,7 +80,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent')),
+    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent', 'brand', 'venue')),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
     created_at TEXT NOT NULL
   );
@@ -292,6 +297,135 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_property_listings_status ON property_listings(status);
   CREATE INDEX IF NOT EXISTS idx_property_listings_agent ON property_listings(agent_user_id);
   CREATE INDEX IF NOT EXISTS idx_property_documents_property ON property_documents(property_id);
+
+  CREATE TABLE IF NOT EXISTS brand_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    brand_name TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    instagram TEXT,
+    about TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS brand_products (
+    id TEXT PRIMARY KEY,
+    brand_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (category IN ('clothing', 'accessories')),
+    description TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    sizes TEXT,
+    stock INTEGER NOT NULL DEFAULT 1,
+    image_file_name TEXT NOT NULL,
+    image_mime_type TEXT NOT NULL,
+    image_size_bytes INTEGER NOT NULL,
+    image_base64 TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_review' CHECK (status IN ('pending_review', 'active', 'rejected')),
+    review_note TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS brand_orders (
+    id TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    product_id TEXT NOT NULL REFERENCES brand_products(id),
+    brand_user_id INTEGER NOT NULL REFERENCES users(id),
+    customer_user_id INTEGER REFERENCES users(id),
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    customer_email TEXT,
+    city_id TEXT NOT NULL,
+    delivery_address TEXT NOT NULL,
+    quantity INTEGER NOT NULL,
+    unit_price INTEGER NOT NULL,
+    subtotal INTEGER NOT NULL,
+    brand_share INTEGER NOT NULL,
+    platform_fee INTEGER NOT NULL,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested', 'accepted', 'declined', 'completed')),
+    fee_status TEXT NOT NULL DEFAULT 'none' CHECK (fee_status IN ('none', 'due', 'paid')),
+    reviewed_at TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS venue_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    business_name TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    address TEXT NOT NULL,
+    about TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'awaiting_documents' CHECK (verification_status IN ('awaiting_documents', 'submitted', 'verified', 'rejected')),
+    submitted_at TEXT,
+    reviewed_at TEXT,
+    review_note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS venue_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    venue_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('government_id', 'ownership_proof', 'business_proof')),
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    data_base64 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS venue_listings (
+    id TEXT PRIMARY KEY,
+    venue_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    venue_type TEXT NOT NULL CHECK (venue_type IN ('event_hall', 'garden', 'rooftop', 'hall', 'other')),
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    location TEXT NOT NULL,
+    capacity INTEGER NOT NULL,
+    price_per_day INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    image_file_name TEXT,
+    image_mime_type TEXT,
+    image_size_bytes INTEGER,
+    image_base64 TEXT,
+    status TEXT NOT NULL DEFAULT 'pending_review' CHECK (status IN ('pending_review', 'active', 'rejected')),
+    review_note TEXT,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS venue_bookings (
+    id TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    venue_id TEXT NOT NULL REFERENCES venue_listings(id),
+    venue_user_id INTEGER NOT NULL REFERENCES users(id),
+    customer_user_id INTEGER REFERENCES users(id),
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    customer_email TEXT,
+    event_type TEXT NOT NULL CHECK (event_type IN ('birthday', 'wedding', 'party', 'meeting', 'other')),
+    purpose TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    guests INTEGER NOT NULL,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested', 'accepted', 'declined', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_brand_products_status ON brand_products(status, created_at);
+  CREATE INDEX IF NOT EXISTS idx_brand_products_brand ON brand_products(brand_user_id);
+  CREATE INDEX IF NOT EXISTS idx_brand_orders_brand ON brand_orders(brand_user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_venue_documents_owner ON venue_documents(venue_user_id);
+  CREATE INDEX IF NOT EXISTS idx_venue_listings_status ON venue_listings(status, created_at);
+  CREATE INDEX IF NOT EXISTS idx_venue_bookings_venue ON venue_bookings(venue_user_id, created_at);
 `);
 
 /* Existing databases need the OTP flag column added once. */
@@ -303,7 +437,13 @@ if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
 /* Existing databases need the customer, provider and agent roles allowed in the users table. */
 const usersTableSql =
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql || '';
-if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'") || !usersTableSql.includes("'agent'")) {
+if (
+  !usersTableSql.includes("'customer'") ||
+  !usersTableSql.includes("'provider'") ||
+  !usersTableSql.includes("'agent'") ||
+  !usersTableSql.includes("'brand'") ||
+  !usersTableSql.includes("'venue'")
+) {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -314,7 +454,7 @@ if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'
         password_hash TEXT NOT NULL,
         full_name TEXT NOT NULL,
         phone TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent')),
+        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent', 'brand', 'venue')),
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
         created_at TEXT NOT NULL
       );
@@ -682,6 +822,31 @@ function userProfile(row) {
         area: profile.area,
         address: profile.address,
         about: profile.about,
+      });
+    }
+  }
+  if (row.role === 'brand') {
+    const profile = db.prepare('SELECT * FROM brand_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        brandName: profile.brand_name,
+        cityId: profile.city_id,
+        area: profile.area,
+        instagram: profile.instagram,
+        about: profile.about,
+      });
+    }
+  }
+  if (row.role === 'venue') {
+    const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        businessName: profile.business_name,
+        cityId: profile.city_id,
+        area: profile.area,
+        address: profile.address,
+        about: profile.about,
+        verificationStatus: profile.verification_status,
       });
     }
   }
@@ -3158,6 +3323,752 @@ app.post(
   }),
 );
 
+/* ----------------------- Young brands and party venues --------------------- */
+
+const newBrandProductId = () => `BP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+const newBrandOrderId = () => `BO-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+const newVenueId = () => `VN-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+const newVenueBookingId = () => `VB-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+function getBrandProductRow(id) {
+  return db.prepare('SELECT * FROM brand_products WHERE id = ?').get(id);
+}
+
+function getBrandOrderRow(id) {
+  return db.prepare('SELECT * FROM brand_orders WHERE id = ?').get(id);
+}
+
+function getVenueListingRow(id) {
+  return db.prepare('SELECT * FROM venue_listings WHERE id = ?').get(id);
+}
+
+function brandProductView(row) {
+  const brand = db
+    .prepare(
+      `SELECT u.id, u.full_name, bp.brand_name, bp.city_id, bp.area, bp.instagram
+       FROM users u LEFT JOIN brand_profiles bp ON bp.user_id = u.id WHERE u.id = ?`,
+    )
+    .get(row.brand_user_id);
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    description: row.description,
+    price: row.price,
+    sizes: row.sizes || '',
+    stock: row.stock,
+    status: row.status,
+    reviewNote: row.review_note || null,
+    reviewedAt: row.reviewed_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    imageUrl: `/api/brand-products/${encodeURIComponent(row.id)}/image`,
+    brand: brand
+      ? {
+          id: brand.id,
+          brandName: brand.brand_name || brand.full_name,
+          fullName: brand.full_name,
+          cityId: brand.city_id,
+          cityName: CITY_MAP[brand.city_id]?.name || brand.city_id,
+          area: brand.area,
+          instagram: brand.instagram || null,
+        }
+      : null,
+  };
+}
+
+function brandOrderView(row, includeBuyer = false) {
+  const product = getBrandProductRow(row.product_id);
+  const brand = product ? brandProductView(product).brand : null;
+  return {
+    id: row.id,
+    productId: row.product_id,
+    productName: product?.name || '',
+    productImageUrl: `/api/brand-products/${encodeURIComponent(row.product_id)}/image`,
+    brand: brand ? { brandName: brand.brandName, cityName: brand.cityName } : null,
+    quantity: row.quantity,
+    unitPrice: row.unit_price,
+    subtotal: row.subtotal,
+    brandShare: row.brand_share,
+    platformFee: row.platform_fee,
+    feeStatus: row.fee_status,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    reviewedAt: row.reviewed_at || null,
+    completedAt: row.completed_at || null,
+    ...(includeBuyer
+      ? {
+          customerName: row.customer_name,
+          customerPhone: row.customer_phone,
+          customerEmail: row.customer_email || null,
+          cityId: row.city_id,
+          cityName: CITY_MAP[row.city_id]?.name || row.city_id,
+          deliveryAddress: row.delivery_address,
+          note: row.note || '',
+        }
+      : {}),
+  };
+}
+
+function venueDocuments(venueUserId) {
+  return db
+    .prepare(
+      `SELECT id, kind, file_name, mime_type, size_bytes, created_at
+       FROM venue_documents WHERE venue_user_id = ? ORDER BY id ASC`,
+    )
+    .all(venueUserId)
+    .map((doc) => ({
+      id: doc.id,
+      kind: doc.kind,
+      fileName: doc.file_name,
+      mimeType: doc.mime_type,
+      sizeBytes: doc.size_bytes,
+      createdAt: doc.created_at,
+    }));
+}
+
+function venuePublicView(row) {
+  const owner = db
+    .prepare(
+      `SELECT u.id, u.full_name, vp.business_name, vp.city_id, vp.area, vp.verification_status
+       FROM users u LEFT JOIN venue_profiles vp ON vp.user_id = u.id WHERE u.id = ?`,
+    )
+    .get(row.venue_user_id);
+  return {
+    id: row.id,
+    name: row.name,
+    venueType: row.venue_type,
+    cityId: row.city_id,
+    cityName: CITY_MAP[row.city_id]?.name || row.city_id,
+    area: row.area,
+    location: row.location,
+    capacity: row.capacity,
+    pricePerDay: row.price_per_day,
+    description: row.description,
+    status: row.status,
+    reviewNote: row.review_note || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    imageUrl: `/api/venues/${encodeURIComponent(row.id)}/image`,
+    hasImage: Boolean(row.image_base64),
+    owner: owner
+      ? {
+          id: owner.id,
+          businessName: owner.business_name || owner.full_name,
+          area: owner.area,
+          verified: owner.verification_status === 'verified',
+        }
+      : null,
+  };
+}
+
+function venueSellerView(row) {
+  const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(row.venue_user_id);
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(row.venue_user_id);
+  return {
+    ...venuePublicView(row),
+    owner: {
+      id: row.venue_user_id,
+      businessName: profile?.business_name || user?.full_name || '',
+      fullName: user?.full_name || '',
+      email: user?.email || '',
+      phone: user?.phone || '',
+      area: profile?.area || '',
+      address: profile?.address || '',
+      about: profile?.about || '',
+      verificationStatus: profile?.verification_status || 'awaiting_documents',
+      reviewNote: profile?.review_note || null,
+      verified: profile?.verification_status === 'verified',
+    },
+  };
+}
+
+function venueAdminProfileView(profileRow) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(profileRow.user_id);
+  return {
+    userId: profileRow.user_id,
+    businessName: profileRow.business_name,
+    fullName: user?.full_name || '',
+    email: user?.email || '',
+    phone: user?.phone || '',
+    cityId: profileRow.city_id,
+    cityName: CITY_MAP[profileRow.city_id]?.name || profileRow.city_id,
+    area: profileRow.area,
+    address: profileRow.address,
+    about: profileRow.about || '',
+    verificationStatus: profileRow.verification_status,
+    submittedAt: profileRow.submitted_at || null,
+    reviewedAt: profileRow.reviewed_at || null,
+    reviewNote: profileRow.review_note || null,
+    createdAt: profileRow.created_at,
+    documents: venueDocuments(profileRow.user_id).map((doc) => ({
+      ...doc,
+      fileUrl: `/api/admin/venue-documents/${doc.id}/file`,
+    })),
+  };
+}
+
+function venueBookingView(row, includeBuyer = false) {
+  const venue = getVenueListingRow(row.venue_id);
+  const owner = db
+    .prepare('SELECT full_name, email, phone FROM users WHERE id = ?')
+    .get(row.venue_user_id);
+  const profile = db.prepare('SELECT business_name FROM venue_profiles WHERE user_id = ?').get(row.venue_user_id);
+  return {
+    id: row.id,
+    venueId: row.venue_id,
+    venueName: venue?.name || '',
+    venueCityId: venue?.city_id || '',
+    venueCityName: CITY_MAP[venue?.city_id]?.name || venue?.city_id || '',
+    venueAddress: venue?.location || '',
+    venuePricePerDay: venue?.price_per_day || 0,
+    owner: {
+      businessName: profile?.business_name || owner?.full_name || '',
+      phone: owner?.phone || '',
+      email: owner?.email || '',
+    },
+    eventType: row.event_type,
+    purpose: row.purpose,
+    eventDate: row.event_date,
+    guests: row.guests,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(includeBuyer
+      ? {
+          customerName: row.customer_name,
+          customerPhone: row.customer_phone,
+          customerEmail: row.customer_email || null,
+          note: row.note || '',
+        }
+      : {}),
+  };
+}
+
+app.post(
+  '/api/auth/register/brand',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const brandName = cleanText(body.brandName, { field: 'Brand name', min: 2, max: 120 });
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    if (!CITY_MAP[body.cityId]) throw new HttpError(400, 'Choose your city.');
+    const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+    const instagram =
+      cleanText(body.instagram, { field: 'Instagram handle', min: 1, max: 100, optional: true }) || '';
+    const about = cleanText(body.about, { field: 'About', min: 1, max: 500, optional: true }) || '';
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+    let userId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'brand', 'active', stamp);
+      userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO brand_profiles (user_id, brand_name, city_id, area, instagram, about, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, brandName, body.cityId, area, instagram, about, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    createSession(req, res, userId);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
+app.post(
+  '/api/auth/register/venue',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const businessName = cleanText(body.businessName, { field: 'Business or building name', min: 2, max: 120 });
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    if (!CITY_MAP[body.cityId]) throw new HttpError(400, 'Choose your city.');
+    const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+    const address = cleanText(body.address, { field: 'Building address', min: 3, max: 250 });
+    const about = cleanText(body.about, { field: 'About', min: 1, max: 500, optional: true }) || '';
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+    let userId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'venue', 'active', stamp);
+      userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO venue_profiles
+          (user_id, business_name, city_id, area, address, about, verification_status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'awaiting_documents', ?, ?)`,
+      ).run(userId, businessName, body.cityId, area, address, about, stamp, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    createSession(req, res, userId);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
+app.get('/api/brand-products', (req, res) => {
+  const clauses = ["bp.status = 'active' AND u.status = 'active'"];
+  const params = [];
+  const category = String(req.query.category ?? '');
+  if (BRAND_PRODUCT_CATEGORIES.includes(category)) {
+    clauses.push('bp.category = ?');
+    params.push(category);
+  }
+  const cityId = String(req.query.cityId ?? '');
+  if (CITY_MAP[cityId]) {
+    clauses.push('pr.city_id = ?');
+    params.push(cityId);
+  }
+  const q = String(req.query.q ?? '').trim();
+  if (q) {
+    clauses.push('(bp.name LIKE ? OR bp.description LIKE ? OR pr.brand_name LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like);
+  }
+  const rows = db
+    .prepare(
+      `SELECT bp.* FROM brand_products bp
+       JOIN brand_profiles pr ON pr.user_id = bp.brand_user_id
+       JOIN users u ON u.id = bp.brand_user_id
+       WHERE ${clauses.join(' AND ')} ORDER BY bp.created_at DESC LIMIT 100`,
+    )
+    .all(...params);
+  res.json({ products: rows.map(brandProductView), brandFeeRate: BRAND_FEE_RATE });
+});
+
+app.get('/api/brand-products/:id/image', (req, res) => {
+  const row = getBrandProductRow(req.params.id);
+  if (!row) throw new HttpError(404, 'Image not found.');
+  const viewer = req.user;
+  const allowed =
+    row.status === 'active' ||
+    Boolean(viewer && (viewer.role === 'admin' || (viewer.role === 'brand' && row.brand_user_id === viewer.id)));
+  if (!allowed) throw new HttpError(404, 'Image not found.');
+  res.type(row.image_mime_type);
+  res.set('Cache-Control', 'private, max-age=300');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(row.image_file_name)}"`);
+  res.send(Buffer.from(row.image_base64, 'base64'));
+});
+
+app.post(
+  '/api/brand-orders',
+  asyncRoute(async (req, res) => {
+    const product = getBrandProductRow(String(req.body?.productId ?? ''));
+    if (!product || product.status !== 'active') throw new HttpError(404, 'This item is not available.');
+    const city = CITY_MAP[req.body?.cityId];
+    if (!city) throw new HttpError(400, 'Choose your city.');
+    const quantity = Number(req.body?.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+      throw new HttpError(400, 'Choose a quantity between 1 and 20.');
+    }
+    if (product.stock < 1) throw new HttpError(409, 'This item is out of stock.');
+    if (quantity > product.stock) throw new HttpError(409, `Only ${product.stock} left in stock.`);
+    const customerName = cleanText(req.body?.customerName, { field: 'Full name', min: 2, max: 100 });
+    const customerPhone = cleanNigerianPhone(req.body?.customerPhone);
+    const deliveryAddress = cleanText(req.body?.deliveryAddress, { field: 'Delivery address', min: 5, max: 250 });
+    const note = cleanText(req.body?.note, { field: 'Note', min: 1, max: 400, optional: true }) || '';
+    const subtotal = product.price * quantity;
+    const platformFee = Math.round(subtotal * BRAND_FEE_RATE);
+    const brandShare = subtotal - platformFee;
+    const id = newBrandOrderId();
+    const accessToken = crypto.randomBytes(24).toString('hex');
+    const stamp = now();
+    const accountCustomer =
+      req.user && req.user.role === 'customer' && req.user.status === 'active' ? req.user : null;
+    db.prepare(
+      `INSERT INTO brand_orders
+        (id, access_token, product_id, brand_user_id, customer_user_id, customer_name, customer_phone,
+         customer_email, city_id, delivery_address, quantity, unit_price, subtotal, brand_share,
+         platform_fee, note, status, fee_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'none', ?, ?)`,
+    ).run(
+      id,
+      accessToken,
+      product.id,
+      product.brand_user_id,
+      accountCustomer ? accountCustomer.id : null,
+      customerName,
+      customerPhone,
+      accountCustomer?.email || '',
+      city.id,
+      deliveryAddress,
+      quantity,
+      product.price,
+      subtotal,
+      brandShare,
+      platformFee,
+      note,
+      stamp,
+      stamp,
+    );
+    res.status(201).json({ order: brandOrderView(getBrandOrderRow(id)), accessToken });
+  }),
+);
+
+app.get(
+  '/api/brand/dashboard',
+  requireRole('brand'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM brand_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Brand profile not found.');
+    const products = db
+      .prepare('SELECT * FROM brand_products WHERE brand_user_id = ? ORDER BY created_at DESC')
+      .all(req.user.id)
+      .map(brandProductView);
+    const orders = db
+      .prepare('SELECT * FROM brand_orders WHERE brand_user_id = ? ORDER BY created_at DESC')
+      .all(req.user.id)
+      .map((row) => brandOrderView(row, true));
+    res.json({
+      profile: {
+        brandName: profile.brand_name,
+        cityId: profile.city_id,
+        cityName: CITY_MAP[profile.city_id]?.name || profile.city_id,
+        area: profile.area,
+        instagram: profile.instagram || '',
+        about: profile.about || '',
+      },
+      products,
+      orders,
+      feeRate: BRAND_FEE_RATE,
+    });
+  }),
+);
+
+app.post(
+  '/api/brand/products',
+  requireRole('brand'),
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const name = cleanText(body.name, { field: 'Item name', min: 2, max: 120 });
+    const category = String(body.category ?? '');
+    if (!BRAND_PRODUCT_CATEGORIES.includes(category)) throw new HttpError(400, 'Choose clothing or accessories.');
+    const description = cleanText(body.description, { field: 'Description', min: 3, max: 600 });
+    const rawPrice = Number(body.price);
+    if (!Number.isFinite(rawPrice) || rawPrice < 500 || rawPrice > 10000000) {
+      throw new HttpError(400, 'Enter a valid price in naira.');
+    }
+    const price = Math.round(rawPrice);
+    const sizes = cleanText(body.sizes, { field: 'Sizes', min: 1, max: 200, optional: true }) || '';
+    const stock = Number(body.stock);
+    if (!Number.isInteger(stock) || stock < 1 || stock > 500) {
+      throw new HttpError(400, 'Enter available stock between 1 and 500.');
+    }
+    const file = cleanUploadedFile(body, IMAGE_MIMES, 'Product picture');
+    const id = newBrandProductId();
+    const stamp = now();
+    db.prepare(
+      `INSERT INTO brand_products
+        (id, brand_user_id, name, category, description, price, sizes, stock,
+         image_file_name, image_mime_type, image_size_bytes, image_base64, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?)`,
+    ).run(
+      id,
+      req.user.id,
+      name,
+      category,
+      description,
+      price,
+      sizes,
+      stock,
+      file.fileName,
+      file.mimeType,
+      file.sizeBytes,
+      file.dataBase64,
+      stamp,
+      stamp,
+    );
+    res.status(201).json({ product: brandProductView(getBrandProductRow(id)) });
+  }),
+);
+
+function brandOrderAction(req, res, action) {
+  const row = getBrandOrderRow(req.params.id);
+  if (!row || row.brand_user_id !== req.user.id) throw new HttpError(404, 'Order not found.');
+  const stamp = now();
+  if (action === 'accept') {
+    if (row.status !== 'requested') throw new HttpError(409, 'This order cannot be accepted now.');
+    const product = getBrandProductRow(row.product_id);
+    if (!product || product.stock < row.quantity) throw new HttpError(409, 'Not enough stock to accept this order.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE brand_products SET stock = stock - ?, updated_at = ? WHERE id = ?').run(
+        row.quantity,
+        stamp,
+        product.id,
+      );
+      db.prepare(
+        "UPDATE brand_orders SET status = 'accepted', reviewed_at = ?, updated_at = ? WHERE id = ?",
+      ).run(stamp, stamp, row.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } else if (action === 'decline') {
+    if (row.status !== 'requested') throw new HttpError(409, 'This order cannot be declined now.');
+    db.prepare(
+      "UPDATE brand_orders SET status = 'declined', reviewed_at = ?, updated_at = ? WHERE id = ?",
+    ).run(stamp, stamp, row.id);
+  } else {
+    if (row.status !== 'accepted') throw new HttpError(409, 'Only an accepted order can be completed.');
+    db.prepare(
+      `UPDATE brand_orders
+       SET status = 'completed', fee_status = 'due', completed_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+  }
+  res.json({ order: brandOrderView(getBrandOrderRow(row.id), true) });
+}
+
+app.post('/api/brand/orders/:id/accept', requireRole('brand'), asyncRoute(async (req, res) => brandOrderAction(req, res, 'accept')));
+app.post('/api/brand/orders/:id/decline', requireRole('brand'), asyncRoute(async (req, res) => brandOrderAction(req, res, 'decline')));
+app.post('/api/brand/orders/:id/complete', requireRole('brand'), asyncRoute(async (req, res) => brandOrderAction(req, res, 'complete')));
+
+app.get('/api/venues', (req, res) => {
+  const clauses = ["vl.status = 'active' AND u.status = 'active'"];
+  const params = [];
+  const cityId = String(req.query.cityId ?? '');
+  if (CITY_MAP[cityId]) {
+    clauses.push('vl.city_id = ?');
+    params.push(cityId);
+  }
+  const q = String(req.query.q ?? '').trim();
+  if (q) {
+    clauses.push('(vl.name LIKE ? OR vl.area LIKE ? OR vl.location LIKE ? OR vl.description LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+  const rows = db
+    .prepare(
+      `SELECT vl.* FROM venue_listings vl JOIN users u ON u.id = vl.venue_user_id
+       WHERE ${clauses.join(' AND ')} ORDER BY vl.created_at DESC LIMIT 100`,
+    )
+    .all(...params);
+  res.json({ venues: rows.map(venuePublicView) });
+});
+
+app.get('/api/venues/:id', (req, res) => {
+  const row = getVenueListingRow(req.params.id);
+  if (!row || row.status !== 'active') throw new HttpError(404, 'Venue not found or not listed.');
+  res.json({ venue: venuePublicView(row) });
+});
+
+app.get('/api/venues/:id/image', (req, res) => {
+  const row = getVenueListingRow(req.params.id);
+  if (!row || !row.image_base64) throw new HttpError(404, 'Image not found.');
+  const viewer = req.user;
+  const allowed =
+    row.status === 'active' ||
+    Boolean(viewer && (viewer.role === 'admin' || (viewer.role === 'venue' && row.venue_user_id === viewer.id)));
+  if (!allowed) throw new HttpError(404, 'Image not found.');
+  res.type(row.image_mime_type);
+  res.set('Cache-Control', 'private, max-age=300');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(row.image_file_name)}"`);
+  res.send(Buffer.from(row.image_base64, 'base64'));
+});
+
+app.post(
+  '/api/venue-bookings',
+  asyncRoute(async (req, res) => {
+    const venue = getVenueListingRow(String(req.body?.venueId ?? ''));
+    if (!venue || venue.status !== 'active') throw new HttpError(404, 'This venue is not available.');
+    const customerName = cleanText(req.body?.customerName, { field: 'Full name', min: 2, max: 100 });
+    const customerPhone = cleanNigerianPhone(req.body?.customerPhone);
+    const eventType = String(req.body?.eventType ?? '');
+    if (!VENUE_EVENT_TYPES.includes(eventType)) throw new HttpError(400, 'Choose the event type.');
+    const purpose = cleanText(req.body?.purpose, { field: 'What you want to use the venue for', min: 5, max: 600 });
+    const eventDate = cleanText(req.body?.eventDate, { field: 'Event date', min: 4, max: 60 });
+    const guests = Number(req.body?.guests);
+    if (!Number.isInteger(guests) || guests < 1 || guests > venue.capacity) {
+      throw new HttpError(400, `Enter guests between 1 and ${venue.capacity}.`);
+    }
+    const note = cleanText(req.body?.note, { field: 'Note', min: 1, max: 500, optional: true }) || '';
+    const id = newVenueBookingId();
+    const accessToken = crypto.randomBytes(24).toString('hex');
+    const stamp = now();
+    const accountCustomer =
+      req.user && req.user.role === 'customer' && req.user.status === 'active' ? req.user : null;
+    db.prepare(
+      `INSERT INTO venue_bookings
+        (id, access_token, venue_id, venue_user_id, customer_user_id, customer_name, customer_phone,
+         customer_email, event_type, purpose, event_date, guests, note, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', ?, ?)`,
+    ).run(
+      id,
+      accessToken,
+      venue.id,
+      venue.venue_user_id,
+      accountCustomer ? accountCustomer.id : null,
+      customerName,
+      customerPhone,
+      accountCustomer?.email || '',
+      eventType,
+      purpose,
+      eventDate,
+      guests,
+      note,
+      stamp,
+      stamp,
+    );
+    const bookingRow = db.prepare('SELECT * FROM venue_bookings WHERE id = ?').get(id);
+    res.status(201).json({ booking: venueBookingView(bookingRow), accessToken });
+  }),
+);
+
+app.get('/api/venue/dashboard', requireRole('venue'), asyncRoute(async (req, res) => {
+  const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(req.user.id);
+  if (!profile) throw new HttpError(404, 'Venue profile not found.');
+  const listings = db
+    .prepare('SELECT * FROM venue_listings WHERE venue_user_id = ? ORDER BY created_at DESC')
+    .all(req.user.id)
+    .map(venueSellerView);
+  const bookings = db
+    .prepare('SELECT * FROM venue_bookings WHERE venue_user_id = ? ORDER BY created_at DESC')
+    .all(req.user.id)
+    .map((row) => {
+      const booking = venueBookingView(row, true);
+      return { ...booking, customerName: row.customer_name, customerPhone: row.customer_phone, note: row.note || '' };
+    });
+  res.json({
+    profile: {
+      businessName: profile.business_name,
+      cityId: profile.city_id,
+      cityName: CITY_MAP[profile.city_id]?.name || profile.city_id,
+      area: profile.area,
+      address: profile.address,
+      about: profile.about || '',
+      verificationStatus: profile.verification_status,
+      reviewNote: profile.review_note || null,
+      submittedAt: profile.submitted_at || null,
+    },
+    documents: venueDocuments(req.user.id),
+    listings,
+    bookings,
+  });
+}));
+
+app.post('/api/venue/documents', requireRole('venue'), asyncRoute(async (req, res) => {
+  const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(req.user.id);
+  if (!profile) throw new HttpError(404, 'Venue profile not found.');
+  if (['submitted', 'verified'].includes(profile.verification_status)) {
+    throw new HttpError(409, 'Your verification documents are already submitted for review.');
+  }
+  const kind = String(req.body?.kind ?? '');
+  if (!VENUE_DOCUMENT_KINDS.includes(kind)) throw new HttpError(400, 'Choose a valid document type.');
+  const file = cleanUploadedFile(req.body, DOCUMENT_MIMES, 'Document');
+  const stamp = now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('DELETE FROM venue_documents WHERE venue_user_id = ? AND kind = ?').run(req.user.id, kind);
+    db.prepare(
+      `INSERT INTO venue_documents (venue_user_id, kind, file_name, mime_type, size_bytes, data_base64, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(req.user.id, kind, file.fileName, file.mimeType, file.sizeBytes, file.dataBase64, stamp);
+    db.prepare("UPDATE venue_profiles SET verification_status = 'awaiting_documents', review_note = NULL, updated_at = ? WHERE user_id = ?").run(stamp, req.user.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  res.status(201).json({ documents: venueDocuments(req.user.id) });
+}));
+
+app.post('/api/venue/documents/submit', requireRole('venue'), asyncRoute(async (req, res) => {
+  const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(req.user.id);
+  if (!profile) throw new HttpError(404, 'Venue profile not found.');
+  if (profile.verification_status === 'verified') throw new HttpError(409, 'Your venue account is already verified.');
+  const docs = venueDocuments(req.user.id);
+  const missing = VENUE_DOCUMENT_KINDS.filter((kind) => !docs.some((doc) => doc.kind === kind));
+  if (missing.length > 0) {
+    throw new HttpError(400, 'Upload your government ID, proof of ownership and proof of business before you submit.');
+  }
+  const stamp = now();
+  db.prepare(
+    `UPDATE venue_profiles SET verification_status = 'submitted', submitted_at = ?, reviewed_at = NULL, review_note = NULL, updated_at = ? WHERE user_id = ?`,
+  ).run(stamp, stamp, req.user.id);
+  res.json({ profile: { verificationStatus: 'submitted', submittedAt: stamp } });
+}));
+
+app.post('/api/venue/listings', requireRole('venue'), asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const name = cleanText(body.name, { field: 'Venue name', min: 2, max: 120 });
+  const venueType = String(body.venueType ?? '');
+  if (!VENUE_TYPES.includes(venueType)) throw new HttpError(400, 'Choose the venue type.');
+  const city = CITY_MAP[body.cityId];
+  if (!city) throw new HttpError(400, 'Choose your city.');
+  const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+  const location = cleanText(body.location, { field: 'Address or landmark', min: 3, max: 250 });
+  const capacity = Number(body.capacity);
+  if (!Number.isInteger(capacity) || capacity < 5 || capacity > 100000) throw new HttpError(400, 'Enter guest capacity.');
+  const pricePerDay = Number(body.pricePerDay);
+  if (!Number.isFinite(pricePerDay) || pricePerDay < 5000 || pricePerDay > 100000000) throw new HttpError(400, 'Enter a valid price per day.');
+  const description = cleanText(body.description, { field: 'Description', min: 10, max: 1000 });
+  let image = null;
+  if (body.image && body.image.dataBase64) {
+    image = cleanUploadedFile(body.image, IMAGE_MIMES, 'Venue picture');
+  }
+  const id = newVenueId();
+  const stamp = now();
+  db.prepare(
+    `INSERT INTO venue_listings
+      (id, venue_user_id, name, venue_type, city_id, area, location, capacity, price_per_day, description,
+       image_file_name, image_mime_type, image_size_bytes, image_base64, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?, ?)`,
+  ).run(
+    id, req.user.id, name, venueType, city.id, area, location, capacity, Math.round(pricePerDay), description,
+    image?.fileName || null, image?.mimeType || null, image?.sizeBytes || null, image?.dataBase64 || null, stamp, stamp,
+  );
+  res.status(201).json({ venue: venueSellerView(getVenueListingRow(id)) });
+}));
+
+function venueBookingAction(req, res, action) {
+  const row = db.prepare('SELECT * FROM venue_bookings WHERE id = ?').get(req.params.id);
+  if (!row || row.venue_user_id !== req.user.id) throw new HttpError(404, 'Booking request not found.');
+  const stamp = now();
+  if (action === 'accept') {
+    if (row.status !== 'requested') throw new HttpError(409, 'This request cannot be accepted now.');
+    db.prepare("UPDATE venue_bookings SET status = 'accepted', updated_at = ? WHERE id = ?").run(stamp, row.id);
+  } else if (action === 'decline') {
+    if (row.status !== 'requested') throw new HttpError(409, 'This request cannot be declined now.');
+    db.prepare("UPDATE venue_bookings SET status = 'declined', updated_at = ? WHERE id = ?").run(stamp, row.id);
+  } else {
+    if (row.status !== 'accepted') throw new HttpError(409, 'Only an accepted booking can be completed.');
+    db.prepare("UPDATE venue_bookings SET status = 'completed', updated_at = ? WHERE id = ?").run(stamp, row.id);
+  }
+  const fresh = db.prepare('SELECT * FROM venue_bookings WHERE id = ?').get(row.id);
+  res.json({ booking: venueBookingView(fresh, true) });
+}
+
+app.post('/api/venue/bookings/:id/accept', requireRole('venue'), asyncRoute(async (req, res) => venueBookingAction(req, res, 'accept')));
+app.post('/api/venue/bookings/:id/decline', requireRole('venue'), asyncRoute(async (req, res) => venueBookingAction(req, res, 'decline')));
+app.post('/api/venue/bookings/:id/complete', requireRole('venue'), asyncRoute(async (req, res) => venueBookingAction(req, res, 'complete')));
+
 /* ------------------------------- Admin API --------------------------------- */
 
 const adminOnly = requireRole('admin');
@@ -3282,6 +4193,22 @@ app.get(
       .prepare('SELECT * FROM buyer_verifications ORDER BY submitted_at DESC LIMIT 200')
       .all()
       .map(buyerVerificationAdminView);
+    const brandProducts = db
+      .prepare('SELECT * FROM brand_products ORDER BY created_at DESC LIMIT 200')
+      .all()
+      .map(brandProductView);
+    const brandOrders = db
+      .prepare('SELECT * FROM brand_orders ORDER BY created_at DESC LIMIT 200')
+      .all()
+      .map((row) => brandOrderView(row, true));
+    const venueProfiles = db
+      .prepare('SELECT * FROM venue_profiles ORDER BY created_at DESC LIMIT 200')
+      .all()
+      .map(venueAdminProfileView);
+    const venueListings = db
+      .prepare('SELECT * FROM venue_listings ORDER BY created_at DESC LIMIT 200')
+      .all()
+      .map(venueSellerView);
     res.json({
       stats: {
         orders: orderRows.length,
@@ -3308,6 +4235,10 @@ app.get(
       riders,
       properties,
       buyerVerifications,
+      brandProducts,
+      brandOrders,
+      venueProfiles,
+      venueListings,
       recentOrders,
       ledger: adminLedgerEntries(),
       paystackConfigured: paystackConfigured(),
@@ -3408,6 +4339,128 @@ app.post(
        WHERE user_id = ?`,
     ).run(stamp, note, stamp, userId);
     res.json({ verification: buyerVerificationAdminView(getBuyerVerification(userId)) });
+  }),
+);
+
+app.post(
+  '/api/admin/brand-products/:id/approve',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getBrandProductRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Brand product not found.');
+    const stamp = now();
+    db.prepare(
+      `UPDATE brand_products SET status = 'active', reviewed_at = ?, review_note = NULL, updated_at = ? WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+    res.json({ product: brandProductView(getBrandProductRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/admin/brand-products/:id/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getBrandProductRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Brand product not found.');
+    const reason =
+      cleanText(req.body?.note, { field: 'Reason', min: 1, max: 500, optional: true }) ||
+      'Rejected by FASTFAST. Upload a clear picture and correct details.';
+    const stamp = now();
+    db.prepare(
+      `UPDATE brand_products SET status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ?`,
+    ).run(stamp, reason, stamp, row.id);
+    res.json({ product: brandProductView(getBrandProductRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/admin/brand-orders/:id/fee-paid',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getBrandOrderRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Brand order not found.');
+    if (row.status !== 'completed' || row.fee_status !== 'due') {
+      throw new HttpError(409, 'This order has no brand service fee waiting for payment.');
+    }
+    db.prepare("UPDATE brand_orders SET fee_status = 'paid', updated_at = ? WHERE id = ?").run(now(), row.id);
+    res.json({ order: brandOrderView(getBrandOrderRow(row.id), true) });
+  }),
+);
+
+app.get('/api/admin/venue-documents/:docId/file', adminOnly, (req, res) => {
+  const doc = db.prepare('SELECT * FROM venue_documents WHERE id = ?').get(Number(req.params.docId));
+  if (!doc) throw new HttpError(404, 'Document not found.');
+  res.type(doc.mime_type);
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(doc.file_name)}"`);
+  res.send(Buffer.from(doc.data_base64, 'base64'));
+});
+
+app.post(
+  '/api/admin/venues/:userId/verify',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.userId);
+    const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(userId);
+    if (!profile) throw new HttpError(404, 'Venue account not found.');
+    const stamp = now();
+    db.prepare(
+      `UPDATE venue_profiles SET verification_status = 'verified', reviewed_at = ?, review_note = NULL, updated_at = ? WHERE user_id = ?`,
+    ).run(stamp, stamp, userId);
+    res.json({ profile: venueAdminProfileView(db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(userId)) });
+  }),
+);
+
+app.post(
+  '/api/admin/venues/:userId/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.userId);
+    const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(userId);
+    if (!profile) throw new HttpError(404, 'Venue account not found.');
+    const reason =
+      cleanText(req.body?.note, { field: 'Reason', min: 1, max: 500, optional: true }) ||
+      'Rejected by FASTFAST. Upload clear ID and building ownership proof.';
+    const stamp = now();
+    db.prepare(
+      `UPDATE venue_profiles SET verification_status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ? WHERE user_id = ?`,
+    ).run(stamp, reason, stamp, userId);
+    res.json({ profile: venueAdminProfileView(db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(userId)) });
+  }),
+);
+
+app.post(
+  '/api/admin/venue-listings/:id/approve',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getVenueListingRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Venue listing not found.');
+    const profile = db.prepare('SELECT * FROM venue_profiles WHERE user_id = ?').get(row.venue_user_id);
+    if (!profile || profile.verification_status !== 'verified') {
+      throw new HttpError(409, 'Verify the building owner ID and ownership proof before you publish this venue.');
+    }
+    const stamp = now();
+    db.prepare(
+      `UPDATE venue_listings SET status = 'active', reviewed_at = ?, review_note = NULL, updated_at = ? WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+    res.json({ venue: venueSellerView(getVenueListingRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/admin/venue-listings/:id/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getVenueListingRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Venue listing not found.');
+    const reason =
+      cleanText(req.body?.note, { field: 'Reason', min: 1, max: 500, optional: true }) ||
+      'Rejected by FASTFAST. Check the venue details and try again.';
+    const stamp = now();
+    db.prepare(
+      `UPDATE venue_listings SET status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ? WHERE id = ?`,
+    ).run(stamp, reason, stamp, row.id);
+    res.json({ venue: venueSellerView(getVenueListingRow(row.id)) });
   }),
 );
 

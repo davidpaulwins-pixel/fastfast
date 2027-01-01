@@ -7,7 +7,8 @@ export type CategoryId =
   | 'beauty'
   | 'health'
   | 'soap'
-  | 'accessories';
+  | 'accessories'
+  | 'baby';
 
 export type StoreKind =
   | 'restaurant'
@@ -19,7 +20,8 @@ export type StoreKind =
   | 'beauty'
   | 'health'
   | 'soap'
-  | 'accessories';
+  | 'accessories'
+  | 'baby';
 
 export type Speed = 'standard' | 'express';
 export type PaymentMethod = 'transfer' | 'card' | 'cod';

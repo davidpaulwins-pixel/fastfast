@@ -18,6 +18,13 @@ import { PLATFORM_PAYOUT } from '../config';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 import { PAYMENT_LABELS, getCity } from '../data';
 import {
+  adminApproveBrandProduct,
+  adminApproveVenueListing,
+  adminMarkBrandFeePaid,
+  adminRejectBrandProduct,
+  adminRejectVenue,
+  adminRejectVenueListing,
+  adminVerifyVenue,
   approveProperty,
   approveVendor,
   confirmPropertyFee,
@@ -42,6 +49,16 @@ import {
   successFeeLabel,
   verificationStatusLabel,
 } from '../lib/realEstate';
+import {
+  brandCategoryLabel,
+  brandFeeLabel,
+  brandOrderStatusLabel,
+  brandStatusLabel,
+  venueDocumentLabel,
+  venueStatusLabel,
+  venueTypeLabel,
+  venueVerificationLabel,
+} from '../lib/community';
 import { formatDate, formatNaira } from '../lib/format';
 import { orderStatusLabel } from '../lib/orderStatus';
 
@@ -65,6 +82,7 @@ export function AdminDashboard() {
   const [busyVendorId, setBusyVendorId] = useState<number | null>(null);
   const [busyPropertyId, setBusyPropertyId] = useState<string | null>(null);
   const [busyBuyerId, setBusyBuyerId] = useState<number | null>(null);
+  const [busyCommunity, setBusyCommunity] = useState<string | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [payoutResult, setPayoutResult] = useState<PayoutResult | null>(null);
   const [otpValues, setOtpValues] = useState<Record<number, string>>({});
@@ -178,6 +196,81 @@ export function AdminDashboard() {
       setActionError(caught instanceof Error ? caught.message : 'Could not update this buyer.');
     } finally {
       setBusyBuyerId(null);
+    }
+  }
+
+  async function handleBrandProduct(productId: string, approve: boolean) {
+    setBusyCommunity(`bp-${productId}`);
+    setActionError('');
+    setMessage('');
+    try {
+      if (approve) {
+        await adminApproveBrandProduct(productId);
+        setMessage('Young brand item approved and published.');
+      } else {
+        await adminRejectBrandProduct(productId);
+        setMessage('Young brand item rejected.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this item.');
+    } finally {
+      setBusyCommunity(null);
+    }
+  }
+
+  async function handleBrandFee(orderId: string) {
+    setBusyCommunity(`bo-${orderId}`);
+    setActionError('');
+    setMessage('');
+    try {
+      await adminMarkBrandFeePaid(orderId);
+      setMessage('Brand service fee marked as paid.');
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this order.');
+    } finally {
+      setBusyCommunity(null);
+    }
+  }
+
+  async function handleVenueOwner(userId: number, verify: boolean) {
+    setBusyCommunity(`vo-${userId}`);
+    setActionError('');
+    setMessage('');
+    try {
+      if (verify) {
+        await adminVerifyVenue(userId);
+        setMessage('Venue owner and building verified.');
+      } else {
+        await adminRejectVenue(userId);
+        setMessage('Venue owner verification rejected.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this venue owner.');
+    } finally {
+      setBusyCommunity(null);
+    }
+  }
+
+  async function handleVenueListing(venueId: string, approve: boolean) {
+    setBusyCommunity(`vl-${venueId}`);
+    setActionError('');
+    setMessage('');
+    try {
+      if (approve) {
+        await adminApproveVenueListing(venueId);
+        setMessage('Venue listing approved and published.');
+      } else {
+        await adminRejectVenueListing(venueId);
+        setMessage('Venue listing rejected.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this venue.');
+    } finally {
+      setBusyCommunity(null);
     }
   }
 
@@ -527,6 +620,286 @@ export function AdminDashboard() {
                           </button>
                         </div>
                       )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Young brands</span>
+                <h2>Clothing and accessory items</h2>
+              </div>
+              <span className="dash-count">{overview.brandProducts.length} item(s)</span>
+            </div>
+            {overview.brandProducts.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No young brand items yet.</h3>
+                <p>Items uploaded by clothing brand owners appear here for review.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.brandProducts.map((product) => (
+                  <article className="dash-card" key={product.id}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{product.name}</span>
+                        <span className="order-date">
+                          {product.id} · {brandCategoryLabel(product.category)} · {product.brand?.brandName}
+                        </span>
+                      </div>
+                      <span className={`status-pill ${product.status === 'active' ? 'status-done' : 'status-pending'}`}>
+                        {brandStatusLabel(product.status)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="upload-item">
+                        <img className="upload-thumb" src={product.imageUrl} alt={product.name} />
+                        <div className="upload-item-info">
+                          <strong>{product.name}</strong>
+                          <span>
+                            {formatNaira(product.price)} · Stock {product.stock} · {product.sizes || 'One size'}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="form-note">{product.description}</p>
+                      <div className="dash-meta">
+                        <span>Brand: {product.brand?.brandName}</span>
+                        <span>Brand owner: {product.brand?.fullName}</span>
+                        <span>Location: {product.brand?.area}, {product.brand?.cityName}</span>
+                        {product.brand?.instagram && <span>Instagram: {product.brand.instagram}</span>}
+                        {product.reviewNote && <span>Review note: {product.reviewNote}</span>}
+                      </div>
+                      <div className="dash-actions">
+                        {product.status !== 'active' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyCommunity === `bp-${product.id}`}
+                            onClick={() => void handleBrandProduct(product.id, true)}
+                          >
+                            <CheckCircle2 size={16} aria-hidden="true" /> Approve and publish
+                          </button>
+                        )}
+                        {product.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={busyCommunity === `bp-${product.id}`}
+                            onClick={() => void handleBrandProduct(product.id, false)}
+                          >
+                            <XCircle size={16} aria-hidden="true" /> Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Young brand sales</span>
+                <h2>Orders and 10% service fees</h2>
+              </div>
+              <span className="dash-count">{overview.brandOrders.length} order(s)</span>
+            </div>
+            {overview.brandOrders.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No brand orders yet.</h3>
+                <p>Buyer order requests and service fees appear here.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.brandOrders.map((order) => (
+                  <article className="dash-card" key={order.id}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{order.productName}</span>
+                        <span className="order-date">
+                          {order.id} · {order.brand?.brandName} · {order.quantity} piece(s)
+                        </span>
+                      </div>
+                      <span className={`status-pill ${order.status === 'completed' ? 'status-done' : 'status-pending'}`}>
+                        {brandOrderStatusLabel(order.status)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>Buyer: {order.customerName} · {order.customerPhone}</span>
+                        <span>Delivery: {order.deliveryAddress}, {order.cityName}</span>
+                        <span>
+                          Total: {formatNaira(order.subtotal)} · Brand: {formatNaira(order.brandShare)} · FASTFAST fee: {formatNaira(order.platformFee)}
+                        </span>
+                        <span>Fee status: {brandFeeLabel(order.feeStatus)}</span>
+                      </div>
+                      {order.status === 'completed' && order.feeStatus === 'due' && (
+                        <div className="dash-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyCommunity === `bo-${order.id}`}
+                            onClick={() => void handleBrandFee(order.id)}
+                          >
+                            Mark service fee paid
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Party venues</span>
+                <h2>Building owner verification</h2>
+              </div>
+              <span className="dash-count">{overview.venueProfiles.length} owner(s)</span>
+            </div>
+            {overview.venueProfiles.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No venue owners yet.</h3>
+                <p>Building owners and their ID papers appear here for verification.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.venueProfiles.map((profile) => (
+                  <article className="dash-card" key={profile.userId}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{profile.businessName}</span>
+                        <span className="order-date">
+                          Owner #{profile.userId} · {profile.area}, {profile.cityName} · {profile.email}
+                        </span>
+                      </div>
+                      <span className={`status-pill ${profile.verificationStatus === 'verified' ? 'status-done' : 'status-pending'}`}>
+                        {venueVerificationLabel(profile.verificationStatus)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>Owner name: {profile.fullName}</span>
+                        <span>Phone: {profile.phone}</span>
+                        <span>Address: {profile.address}</span>
+                        {profile.submittedAt && <span>Submitted: {formatDate(profile.submittedAt)}</span>}
+                        {profile.reviewNote && <span>Review note: {profile.reviewNote}</span>}
+                      </div>
+                      {profile.documents.length > 0 && (
+                        <div className="admin-doc-list">
+                          {profile.documents.map((doc) => (
+                            <a key={doc.id} href={doc.fileUrl} target="_blank" rel="noreferrer" className="admin-doc-link">
+                              <FileText size={14} aria-hidden="true" /> {venueDocumentLabel(doc.kind)}: {doc.fileName}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {profile.verificationStatus === 'submitted' && (
+                        <div className="dash-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyCommunity === `vo-${profile.userId}`}
+                            onClick={() => void handleVenueOwner(profile.userId, true)}
+                          >
+                            <CheckCircle2 size={16} aria-hidden="true" /> Verify owner and building
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={busyCommunity === `vo-${profile.userId}`}
+                            onClick={() => void handleVenueOwner(profile.userId, false)}
+                          >
+                            <XCircle size={16} aria-hidden="true" /> Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Party venues</span>
+                <h2>Venue listings</h2>
+              </div>
+              <span className="dash-count">{overview.venueListings.length} venue(s)</span>
+            </div>
+            {overview.venueListings.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No venue listings yet.</h3>
+                <p>Halls, gardens and party places appear here for approval.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.venueListings.map((venue) => (
+                  <article className="dash-card" key={venue.id}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{venue.name}</span>
+                        <span className="order-date">
+                          {venue.id} · {venueTypeLabel(venue.venueType)} · {venue.area}, {venue.cityName}
+                        </span>
+                      </div>
+                      <span className={`status-pill ${venue.status === 'active' ? 'status-done' : 'status-pending'}`}>
+                        {venueStatusLabel(venue.status)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      {venue.hasImage && (
+                        <div className="upload-item">
+                          <img className="upload-thumb" src={venue.imageUrl} alt={venue.name} />
+                          <div className="upload-item-info">
+                            <strong>{venue.name}</strong>
+                            <span>{formatNaira(venue.pricePerDay)} / day · Up to {venue.capacity} guests</span>
+                          </div>
+                        </div>
+                      )}
+                      <div className="dash-meta">
+                        <span>Owner: {venue.owner?.businessName} · {venue.owner?.phone}</span>
+                        <span>Owner verification: {venueVerificationLabel(venue.owner?.verificationStatus)}</span>
+                        <span>{venue.location}</span>
+                        {venue.reviewNote && <span>Review note: {venue.reviewNote}</span>}
+                      </div>
+                      <p className="form-note">{venue.description}</p>
+                      <div className="dash-actions">
+                        {venue.status !== 'active' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyCommunity === `vl-${venue.id}` || !venue.owner?.verified}
+                            onClick={() => void handleVenueListing(venue.id, true)}
+                          >
+                            <CheckCircle2 size={16} aria-hidden="true" /> Approve and publish
+                          </button>
+                        )}
+                        {venue.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={busyCommunity === `vl-${venue.id}`}
+                            onClick={() => void handleVenueListing(venue.id, false)}
+                          >
+                            <XCircle size={16} aria-hidden="true" /> Reject
+                          </button>
+                        )}
+                        {!venue.owner?.verified && venue.status !== 'active' && (
+                          <span className="form-note">Verify the building owner first.</span>
+                        )}
+                      </div>
                     </div>
                   </article>
                 ))}

@@ -20,6 +20,14 @@ import { PropertyDetail } from './pages/PropertyDetail';
 import { AgentDashboard } from './pages/AgentDashboard';
 import { AgentPropertyUpload } from './pages/AgentPropertyUpload';
 import { VerifyIdentity } from './pages/VerifyIdentity';
+import { YoungBrands } from './pages/YoungBrands';
+import { RegisterBrand } from './pages/RegisterBrand';
+import { BrandDashboard } from './pages/BrandDashboard';
+import { PartyVenues } from './pages/PartyVenues';
+import { VenueDetail } from './pages/VenueDetail';
+import { RegisterVenue } from './pages/RegisterVenue';
+import { VenueDashboard } from './pages/VenueDashboard';
+import { Baby } from './pages/Baby';
 import { Services } from './pages/Services';
 import { RequestTracking } from './pages/RequestTracking';
 import { ProviderDashboard } from './pages/ProviderDashboard';
@@ -56,6 +64,14 @@ export default function App() {
         <Route path="/agent" element={<AgentDashboard />} />
         <Route path="/agent/property/:propertyId/upload" element={<AgentPropertyUpload />} />
         <Route path="/verify-identity" element={<VerifyIdentity />} />
+        <Route path="/young-brands" element={<YoungBrands />} />
+        <Route path="/register/brand" element={<RegisterBrand />} />
+        <Route path="/brand" element={<BrandDashboard />} />
+        <Route path="/party-venues" element={<PartyVenues />} />
+        <Route path="/venue/:venueId" element={<VenueDetail />} />
+        <Route path="/register/venue" element={<RegisterVenue />} />
+        <Route path="/venue" element={<VenueDashboard />} />
+        <Route path="/baby" element={<Baby />} />
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

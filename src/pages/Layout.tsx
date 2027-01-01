@@ -46,7 +46,11 @@ export function Layout() {
             ? 'Provider'
             : user.role === 'agent'
               ? 'Agent'
-              : 'Admin'
+              : user.role === 'brand'
+                ? 'Brand'
+                : user.role === 'venue'
+                  ? 'Venue owner'
+                  : 'Admin'
     : 'Log in';
   const accountTo = user ? dashboardPath(user.role) : '/login';
 
@@ -103,6 +107,15 @@ export function Layout() {
             </NavLink>
             <NavLink to="/real-estate" className={navClass}>
               Property
+            </NavLink>
+            <NavLink to="/young-brands" className={navClass}>
+              Young brands
+            </NavLink>
+            <NavLink to="/party-venues" className={navClass}>
+              Venues
+            </NavLink>
+            <NavLink to="/baby" className={navClass}>
+              Baby
             </NavLink>
             <NavLink to="/send" className={navClass}>
               Send a package
@@ -181,6 +194,7 @@ export function Layout() {
             <Link to="/market?category=groceries">Groceries</Link>
             <Link to="/market?category=soap">DSV Soap</Link>
             <Link to="/market?category=accessories">DP Accessories</Link>
+            <Link to="/baby">Baby toys &amp; essentials</Link>
             <Link to="/market">All categories</Link>
           </div>
 
@@ -191,6 +205,10 @@ export function Layout() {
             <Link to="/real-estate">Houses and land for sale</Link>
             <Link to="/verify-identity">Verify buyer identity</Link>
             <Link to="/register/agent">Advertise property</Link>
+            <Link to="/young-brands">Young clothing brands</Link>
+            <Link to="/register/brand">Apply for a brand spot</Link>
+            <Link to="/party-venues">Party venues for rent</Link>
+            <Link to="/register/venue">List your building</Link>
             <Link to="/send">Send a package</Link>
             <Link to="/partner">Partner pay</Link>
             <Link to="/orders">My orders</Link>

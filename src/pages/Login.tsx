@@ -105,6 +105,8 @@ export function Login() {
             <Link to="/register/rider">Create a rider account</Link>
             <Link to="/register/provider">Create a service provider account</Link>
             <Link to="/register/agent">Create a real estate agent account</Link>
+            <Link to="/register/brand">Create a young brand account</Link>
+            <Link to="/register/venue">Create a building owner account</Link>
           </div>
         </section>
 
@@ -158,6 +160,24 @@ export function Login() {
                   Advertise houses and land. Pay ₦150,000 per listing, upload proof, and pay 1% when
                   it sells.
                 </p>
+              </div>
+            </div>
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-orange">
+                <Store size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Young clothing brands</strong>
+                <p>Apply for a spot, upload clothing and accessories, and keep 90% of every sale.</p>
+              </div>
+            </div>
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-orange">
+                <Building2 size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Building owners</strong>
+                <p>Verify your ID and building papers, list your hall, and receive booking requests.</p>
               </div>
             </div>
             <div className="auth-role">

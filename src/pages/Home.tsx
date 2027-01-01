@@ -304,6 +304,47 @@ export function Home() {
       <section className="section container">
         <div className="section-head">
           <div>
+            <span className="eyebrow">Young brands, party places and baby</span>
+            <h2>More ways to shop and celebrate.</h2>
+          </div>
+        </div>
+        <div className="service-grid">
+          <Link to="/young-brands" className="service-tile" style={{ background: '#FCE7F3' }}>
+            <span className="service-tile-emoji" aria-hidden="true">
+              👕
+            </span>
+            <span className="service-tile-text">
+              <strong>Clothing brand owners</strong>
+              <small>Are you a young brand owner? Put up your pieces for Nigerians to see and wear.</small>
+            </span>
+            <ArrowRight size={17} className="category-arrow" aria-hidden="true" />
+          </Link>
+          <Link to="/party-venues" className="service-tile" style={{ background: '#FEF3C7' }}>
+            <span className="service-tile-emoji" aria-hidden="true">
+              🎉
+            </span>
+            <span className="service-tile-text">
+              <strong>Party venues for rent</strong>
+              <small>Verified halls, gardens and rooftops. Tell the owner what you want to use it for.</small>
+            </span>
+            <ArrowRight size={17} className="category-arrow" aria-hidden="true" />
+          </Link>
+          <Link to="/baby" className="service-tile" style={{ background: '#FFE4E6' }}>
+            <span className="service-tile-emoji" aria-hidden="true">
+              🍼
+            </span>
+            <span className="service-tile-text">
+              <strong>Baby toys and essentials</strong>
+              <small>Toys, onesies, feeding bottles, diapers and bath care for your baby.</small>
+            </span>
+            <ArrowRight size={17} className="category-arrow" aria-hidden="true" />
+          </Link>
+        </div>
+      </section>
+
+      <section className="section container">
+        <div className="section-head">
+          <div>
             <span className="eyebrow">Trending in {city.name}</span>
             <h2>Hot right now</h2>
           </div>

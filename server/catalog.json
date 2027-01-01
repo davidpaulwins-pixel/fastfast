@@ -1044,6 +1044,31 @@
       "emoji": "🛍️",
       "accent": "#6D28D9",
       "badge": "New shop"
+    },
+    {
+      "id": "dp-baby",
+      "name": "DP Baby & Toys",
+      "kind": "baby",
+      "tagline": "Baby toys, clothes, feeding and care essentials.",
+      "cities": [
+        "lagos",
+        "abuja",
+        "ph",
+        "ibadan",
+        "kano",
+        "enugu",
+        "benin",
+        "kaduna",
+        "owerri",
+        "jos"
+      ],
+      "area": "Nationwide",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "emoji": "🍼",
+      "accent": "#B45309",
+      "badge": "New shop"
     }
   ],
   "products": [
@@ -2463,6 +2488,188 @@
         "skincare",
         "accessories",
         "dp accessories"
+      ]
+    },
+    {
+      "id": "baby-soft-blocks",
+      "storeId": "dp-baby",
+      "name": "Soft Baby Blocks and Rattle Set",
+      "description": "Soft blocks and a gentle rattle for play time. Safe for small hands.",
+      "price": 6500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby toys",
+        "toys",
+        "rattle",
+        "blocks",
+        "baby"
+      ],
+      "popular": true
+    },
+    {
+      "id": "baby-teether",
+      "storeId": "dp-baby",
+      "name": "Baby Teething Ring Set",
+      "description": "Cool teething rings that soothe sore gums during teething.",
+      "price": 4500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1603398938378-e54eab446dde?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "teether",
+        "baby toys",
+        "teething",
+        "baby"
+      ]
+    },
+    {
+      "id": "baby-onesies",
+      "storeId": "dp-baby",
+      "name": "Cotton Baby Onesie · 3 Pack",
+      "description": "Soft cotton onesies for babies. Three clean pieces in one pack.",
+      "price": 7500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby clothes",
+        "onesie",
+        "cotton",
+        "baby"
+      ],
+      "popular": true
+    },
+    {
+      "id": "baby-sleepsuit",
+      "storeId": "dp-baby",
+      "name": "Warm Baby Sleep Suit",
+      "description": "A soft long-sleeve sleep suit that keeps your baby warm at night.",
+      "price": 6000,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby clothes",
+        "sleepsuit",
+        "baby"
+      ]
+    },
+    {
+      "id": "baby-bottle",
+      "storeId": "dp-baby",
+      "name": "Baby Feeding Bottle · 250ml",
+      "description": "Easy-grip feeding bottle with a soft nipple for newborn feeding.",
+      "price": 3500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1603398938378-e54eab446dde?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "feeding bottle",
+        "baby bottle",
+        "feeding",
+        "baby"
+      ]
+    },
+    {
+      "id": "baby-lotion",
+      "storeId": "dp-baby",
+      "name": "Gentle Baby Lotion",
+      "description": "Light baby lotion that keeps the skin soft and comfortable.",
+      "price": 4200,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby lotion",
+        "baby care",
+        "lotion",
+        "baby"
+      ],
+      "popular": true
+    },
+    {
+      "id": "baby-diapers",
+      "storeId": "dp-baby",
+      "name": "Baby Diaper Pack · 30 Pieces",
+      "description": "Soft diaper pack for day and night use. Thirty pieces in one pack.",
+      "price": 9500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1488459716781-31db52582fe9?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "diapers",
+        "baby diapers",
+        "baby essentials",
+        "baby"
+      ]
+    },
+    {
+      "id": "baby-care-kit",
+      "storeId": "dp-baby",
+      "name": "Baby Bath and Care Kit",
+      "description": "A simple bath and care kit with baby wash, sponge and soft towel.",
+      "price": 8500,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1603398938378-e54eab446dde?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby bath",
+        "care kit",
+        "baby essentials",
+        "baby"
+      ],
+      "popular": true
+    },
+    {
+      "id": "baby-bedding",
+      "storeId": "dp-baby",
+      "name": "Soft Baby Bedding Set",
+      "description": "Soft cot sheet and pillow set for a comfortable baby bed.",
+      "price": 12000,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "baby bedding",
+        "cot sheet",
+        "baby"
+      ]
+    },
+    {
+      "id": "baby-playmat",
+      "storeId": "dp-baby",
+      "name": "Foldable Baby Play Mat",
+      "description": "Soft foldable play mat for tummy time and safe floor play.",
+      "price": 11000,
+      "category": "baby",
+      "image": "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "play mat",
+        "baby toys",
+        "baby"
       ]
     }
   ]

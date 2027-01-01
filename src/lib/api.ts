@@ -9,7 +9,7 @@ import type {
   Speed,
 } from '../types';
 
-export type Role = 'vendor' | 'rider' | 'admin' | 'customer' | 'provider' | 'agent';
+export type Role = 'vendor' | 'rider' | 'admin' | 'customer' | 'provider' | 'agent' | 'brand' | 'venue';
 export type PropertyType = 'house' | 'land';
 export type PropertyStatus = 'pending_payment' | 'pending_review' | 'active' | 'rejected' | 'sold';
 export type ProviderType = 'barber' | 'hair_salon' | 'nail_salon' | 'car_wash' | 'mechanic';
@@ -41,6 +41,9 @@ export interface AuthUser {
   cityId?: string;
   serviceType?: ProviderType;
   agencyName?: string;
+  brandName?: string;
+  verificationStatus?: string;
+  instagram?: string;
   about?: string;
   businessName?: string;
   area?: string;
@@ -386,6 +389,255 @@ export interface PropertyDocumentUploadPayload {
   dataBase64: string;
 }
 
+export type BrandProductCategory = 'clothing' | 'accessories';
+export type BrandProductStatus = 'pending_review' | 'active' | 'rejected';
+export type BrandOrderStatus = 'requested' | 'accepted' | 'declined' | 'completed';
+
+export interface BrandProduct {
+  id: string;
+  name: string;
+  category: BrandProductCategory;
+  description: string;
+  price: number;
+  sizes: string;
+  stock: number;
+  status: BrandProductStatus;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  imageUrl: string;
+  brand: {
+    id: number;
+    brandName: string;
+    fullName: string;
+    cityId: string;
+    cityName: string;
+    area: string;
+    instagram: string | null;
+  } | null;
+}
+
+export interface BrandOrder {
+  id: string;
+  productId: string;
+  productName: string;
+  productImageUrl: string;
+  brand: { brandName: string; cityName: string } | null;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+  brandShare: number;
+  platformFee: number;
+  feeStatus: 'none' | 'due' | 'paid';
+  status: BrandOrderStatus;
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt: string | null;
+  completedAt: string | null;
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string | null;
+  cityId?: string;
+  cityName?: string;
+  deliveryAddress?: string;
+  note?: string;
+}
+
+export interface BrandProfile {
+  brandName: string;
+  cityId: string;
+  cityName: string;
+  area: string;
+  instagram: string;
+  about: string;
+}
+
+export interface BrandDashboardResponse {
+  profile: BrandProfile;
+  products: BrandProduct[];
+  orders: BrandOrder[];
+  feeRate: number;
+}
+
+export interface RegisterBrandPayload {
+  brandName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  area: string;
+  instagram?: string;
+  about?: string;
+}
+
+export interface CreateBrandProductPayload {
+  name: string;
+  category: BrandProductCategory;
+  description: string;
+  price: number;
+  sizes?: string;
+  stock: number;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface CreateBrandOrderPayload {
+  productId: string;
+  quantity: number;
+  customerName: string;
+  customerPhone: string;
+  cityId: string;
+  deliveryAddress: string;
+  note?: string;
+}
+
+export type VenueType = 'event_hall' | 'garden' | 'rooftop' | 'hall' | 'other';
+export type VenueVerificationStatus = 'awaiting_documents' | 'submitted' | 'verified' | 'rejected';
+export type VenueDocumentKind = 'government_id' | 'ownership_proof' | 'business_proof';
+export type VenueStatus = 'pending_review' | 'active' | 'rejected';
+export type VenueEventType = 'birthday' | 'wedding' | 'party' | 'meeting' | 'other';
+export type VenueBookingStatus = 'requested' | 'accepted' | 'declined' | 'completed';
+
+export interface VenueDocument {
+  id: number;
+  kind: VenueDocumentKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  fileUrl?: string;
+}
+
+export interface VenueOwner {
+  id?: number;
+  businessName: string;
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  area: string;
+  address?: string;
+  about?: string;
+  verificationStatus?: VenueVerificationStatus;
+  reviewNote?: string | null;
+  verified?: boolean;
+}
+
+export interface VenueListing {
+  id: string;
+  name: string;
+  venueType: VenueType;
+  cityId: string;
+  cityName: string;
+  area: string;
+  location: string;
+  capacity: number;
+  pricePerDay: number;
+  description: string;
+  status: VenueStatus;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+  imageUrl: string;
+  hasImage: boolean;
+  owner: VenueOwner | null;
+}
+
+export interface VenueBooking {
+  id: string;
+  venueId: string;
+  venueName: string;
+  venueCityId: string;
+  venueCityName: string;
+  venueAddress: string;
+  venuePricePerDay: number;
+  owner: { businessName: string; phone: string; email: string };
+  eventType: VenueEventType;
+  purpose: string;
+  eventDate: string;
+  guests: number;
+  status: VenueBookingStatus;
+  createdAt: string;
+  updatedAt: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerEmail?: string | null;
+  note?: string;
+}
+
+export interface VenueProfile {
+  businessName: string;
+  cityId: string;
+  cityName: string;
+  area: string;
+  address: string;
+  about: string;
+  verificationStatus: VenueVerificationStatus;
+  reviewNote: string | null;
+  submittedAt: string | null;
+}
+
+export interface VenueDashboardResponse {
+  profile: VenueProfile;
+  documents: VenueDocument[];
+  listings: VenueListing[];
+  bookings: VenueBooking[];
+}
+
+export interface AdminVenueProfile extends VenueProfile {
+  userId: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  documents: VenueDocument[];
+}
+
+export interface RegisterVenuePayload {
+  businessName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  area: string;
+  address: string;
+  about?: string;
+}
+
+export interface VenueDocumentUploadPayload {
+  kind: VenueDocumentKind;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface CreateVenueListingPayload {
+  name: string;
+  venueType: VenueType;
+  cityId: string;
+  area: string;
+  location: string;
+  capacity: number;
+  pricePerDay: number;
+  description: string;
+  image?: { fileName: string; mimeType: string; dataBase64: string };
+}
+
+export interface CreateVenueBookingPayload {
+  venueId: string;
+  customerName: string;
+  customerPhone: string;
+  eventType: VenueEventType;
+  purpose: string;
+  eventDate: string;
+  guests: number;
+  note?: string;
+}
+
 export interface AgentPropertiesResponse {
   profile: {
     agencyName: string;
@@ -441,6 +693,10 @@ export interface AdminOverview {
   riders: AdminRider[];
   properties: PropertyListing[];
   buyerVerifications: BuyerVerification[];
+  brandProducts: BrandProduct[];
+  brandOrders: BrandOrder[];
+  venueProfiles: AdminVenueProfile[];
+  venueListings: VenueListing[];
   recentOrders: AdminOrderRow[];
   ledger: AdminLedgerEntry[];
   paystackConfigured: boolean;
@@ -861,6 +1117,96 @@ export const verifyBuyer = (userId: number) =>
   });
 export const rejectBuyer = (userId: number, note?: string) =>
   api<{ verification: BuyerVerification }>(`/admin/buyer-verifications/${userId}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+
+/* Young brands, venues and baby section */
+export const registerBrand = (payload: RegisterBrandPayload) =>
+  api<{ user: AuthUser }>('/auth/register/brand', { method: 'POST', body: payload });
+export const registerVenue = (payload: RegisterVenuePayload) =>
+  api<{ user: AuthUser }>('/auth/register/venue', { method: 'POST', body: payload });
+export const getBrandProducts = (
+  filters: { category?: string; cityId?: string; q?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  if (filters.category) params.set('category', filters.category);
+  if (filters.cityId) params.set('cityId', filters.cityId);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return api<{ products: BrandProduct[]; brandFeeRate: number }>(
+    `/brand-products${query ? `?${query}` : ''}`,
+  );
+};
+export const createBrandOrder = (payload: CreateBrandOrderPayload) =>
+  api<{ order: BrandOrder; accessToken: string }>('/brand-orders', {
+    method: 'POST',
+    body: payload,
+  });
+export const getBrandDashboard = () => api<BrandDashboardResponse>('/brand/dashboard');
+export const uploadBrandProduct = (payload: CreateBrandProductPayload) =>
+  api<{ product: BrandProduct }>('/brand/products', { method: 'POST', body: payload });
+export const brandOrderAction = (orderId: string, action: 'accept' | 'decline' | 'complete') =>
+  api<{ order: BrandOrder }>(`/brand/orders/${encodeURIComponent(orderId)}/${action}`, {
+    method: 'POST',
+  });
+export const getVenues = (filters: { cityId?: string; q?: string } = {}) => {
+  const params = new URLSearchParams();
+  if (filters.cityId) params.set('cityId', filters.cityId);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return api<{ venues: VenueListing[] }>(`/venues${query ? `?${query}` : ''}`);
+};
+export const getVenue = (venueId: string) =>
+  api<{ venue: VenueListing }>(`/venues/${encodeURIComponent(venueId)}`);
+export const createVenueBooking = (payload: CreateVenueBookingPayload) =>
+  api<{ booking: VenueBooking; accessToken: string }>('/venue-bookings', {
+    method: 'POST',
+    body: payload,
+  });
+export const getVenueDashboard = () => api<VenueDashboardResponse>('/venue/dashboard');
+export const uploadVenueDocument = (payload: VenueDocumentUploadPayload) =>
+  api<{ documents: VenueDocument[] }>('/venue/documents', { method: 'POST', body: payload });
+export const submitVenueDocuments = () =>
+  api<{ profile: { verificationStatus: VenueVerificationStatus; submittedAt: string } }>(
+    '/venue/documents/submit',
+    { method: 'POST' },
+  );
+export const createVenueListing = (payload: CreateVenueListingPayload) =>
+  api<{ venue: VenueListing }>('/venue/listings', { method: 'POST', body: payload });
+export const venueBookingAction = (
+  bookingId: string,
+  action: 'accept' | 'decline' | 'complete',
+) =>
+  api<{ booking: VenueBooking }>(`/venue/bookings/${encodeURIComponent(bookingId)}/${action}`, {
+    method: 'POST',
+  });
+export const adminApproveBrandProduct = (productId: string) =>
+  api<{ product: BrandProduct }>(`/admin/brand-products/${encodeURIComponent(productId)}/approve`, {
+    method: 'POST',
+  });
+export const adminRejectBrandProduct = (productId: string, note?: string) =>
+  api<{ product: BrandProduct }>(`/admin/brand-products/${encodeURIComponent(productId)}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+export const adminMarkBrandFeePaid = (orderId: string) =>
+  api<{ order: BrandOrder }>(`/admin/brand-orders/${encodeURIComponent(orderId)}/fee-paid`, {
+    method: 'POST',
+  });
+export const adminVerifyVenue = (userId: number) =>
+  api<{ profile: AdminVenueProfile }>(`/admin/venues/${userId}/verify`, { method: 'POST' });
+export const adminRejectVenue = (userId: number, note?: string) =>
+  api<{ profile: AdminVenueProfile }>(`/admin/venues/${userId}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+export const adminApproveVenueListing = (venueId: string) =>
+  api<{ venue: VenueListing }>(`/admin/venue-listings/${encodeURIComponent(venueId)}/approve`, {
+    method: 'POST',
+  });
+export const adminRejectVenueListing = (venueId: string, note?: string) =>
+  api<{ venue: VenueListing }>(`/admin/venue-listings/${encodeURIComponent(venueId)}/reject`, {
     method: 'POST',
     body: note ? { note } : {},
   });

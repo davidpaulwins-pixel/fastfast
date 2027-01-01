@@ -23,6 +23,8 @@ export function dashboardPath(role: Role): string {
   if (role === 'customer') return '/orders';
   if (role === 'provider') return '/provider';
   if (role === 'agent') return '/agent';
+  if (role === 'brand') return '/brand';
+  if (role === 'venue') return '/venue';
   return '/admin';
 }
 
