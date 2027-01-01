@@ -998,7 +998,7 @@
       "id": "dsv-soap",
       "name": "DSV Soap",
       "kind": "soap",
-      "tagline": "Liquid soap sold by the litre. The only soap vendor for now.",
+      "tagline": "Liquid soap and crispy sharwama. Open now.",
       "cities": [
         "lagos",
         "abuja",
@@ -1017,8 +1017,33 @@
       "prepMins": 30,
       "emoji": "🧼",
       "accent": "#0E6A82",
-      "badge": "Only soap vendor",
+      "badge": "Open now",
       "phone": "08146213519"
+    },
+    {
+      "id": "dp-accessories",
+      "name": "DP Accessories",
+      "kind": "accessories",
+      "tagline": "Perfumes, clothing, towels, suitcases and more.",
+      "cities": [
+        "lagos",
+        "abuja",
+        "ph",
+        "ibadan",
+        "kano",
+        "enugu",
+        "benin",
+        "kaduna",
+        "owerri",
+        "jos"
+      ],
+      "area": "Nationwide",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "emoji": "🛍️",
+      "accent": "#6D28D9",
+      "badge": "New shop"
     }
   ],
   "products": [
@@ -2247,6 +2272,198 @@
         "hand wash"
       ],
       "unit": "litre"
+    },
+    {
+      "id": "dsv-krispy-sharwama",
+      "storeId": "dsv-soap",
+      "name": "Krispy Creamy Seasoned Sharwama",
+      "description": "Krispy, creamy and well seasoned sharwama from DSV Soap. Call or WhatsApp 08146213519 to order.",
+      "price": 3500,
+      "category": "soap",
+      "image": "https://images.unsplash.com/photo-1529006557810-274b9b2fc783?auto=format&fit=crop&w=900&q=80",
+      "rating": 0,
+      "reviews": 0,
+      "prepMins": 20,
+      "tags": [
+        "sharwama",
+        "shawarma",
+        "krispy",
+        "creamy",
+        "seasoned",
+        "dsv soap",
+        "dsv",
+        "food"
+      ]
+    },
+    {
+      "id": "dp-perfume",
+      "storeId": "dp-accessories",
+      "name": "Signature Perfume · 50ml",
+      "description": "A warm everyday perfume from DP Accessories. Long-lasting scent for day and night.",
+      "price": 7500,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "perfume",
+        "fragrance",
+        "accessories",
+        "dp accessories"
+      ]
+    },
+    {
+      "id": "dp-bra",
+      "storeId": "dp-accessories",
+      "name": "Everyday Comfort Bra",
+      "description": "Soft everyday bra with a comfortable fit. Choose your quantity in the basket.",
+      "price": 3500,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "bra",
+        "lingerie",
+        "underwear",
+        "accessories",
+        "dp accessories"
+      ]
+    },
+    {
+      "id": "dp-pillow-sheets",
+      "storeId": "dp-accessories",
+      "name": "Pillow Sheets · Pair",
+      "description": "Soft pillow sheets that keep your pillows clean and fresh.",
+      "price": 3000,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "pillow sheets",
+        "pillowcase",
+        "bedding",
+        "home",
+        "accessories"
+      ]
+    },
+    {
+      "id": "dp-boxers",
+      "storeId": "dp-accessories",
+      "name": "Cotton Boxers · 3 Pack",
+      "description": "Breathable cotton boxers for everyday comfort. Three pairs in one pack.",
+      "price": 4500,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "boxers",
+        "underwear",
+        "cotton",
+        "accessories",
+        "dp accessories"
+      ]
+    },
+    {
+      "id": "dp-suitcase",
+      "storeId": "dp-accessories",
+      "name": "Cabin Suitcase",
+      "description": "A strong cabin-size suitcase with wheels for short trips and travel.",
+      "price": 28000,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "suitcase",
+        "travel",
+        "luggage",
+        "bag",
+        "accessories"
+      ]
+    },
+    {
+      "id": "dp-towels",
+      "storeId": "dp-accessories",
+      "name": "Soft Bath Towel Set",
+      "description": "Soft, thick bath towels that dry fast and stay fresh.",
+      "price": 5500,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "towels",
+        "bath",
+        "towel set",
+        "home",
+        "accessories"
+      ]
+    },
+    {
+      "id": "dp-clothing",
+      "storeId": "dp-accessories",
+      "name": "Everyday Clothing Set",
+      "description": "A simple, smart clothing set for everyday wear from DP Accessories.",
+      "price": 9000,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "clothing",
+        "clothes",
+        "fashion",
+        "outfit",
+        "accessories"
+      ]
+    },
+    {
+      "id": "dp-football-boots",
+      "storeId": "dp-accessories",
+      "name": "Football Boots",
+      "description": "Light football boots with good grip for training and match day.",
+      "price": 18500,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "football boots",
+        "boots",
+        "football",
+        "sports",
+        "accessories"
+      ]
+    },
+    {
+      "id": "dp-creams",
+      "storeId": "dp-accessories",
+      "name": "Nourishing Body Cream",
+      "description": "A rich body cream that keeps your skin soft all day.",
+      "price": 4000,
+      "category": "accessories",
+      "image": "https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=900&q=80",
+      "rating": 5,
+      "reviews": 0,
+      "prepMins": 45,
+      "tags": [
+        "cream",
+        "body cream",
+        "skincare",
+        "accessories",
+        "dp accessories"
+      ]
     }
   ]
 }

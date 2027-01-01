@@ -24,3 +24,7 @@ services:
         value: "false"
       - key: COOKIE_SECURE
         value: "true"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false

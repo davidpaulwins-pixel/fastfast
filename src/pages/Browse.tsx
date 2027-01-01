@@ -113,9 +113,9 @@ export function Browse() {
         <div className="soap-notice" role="note">
           <strong>Soap section:</strong>
           <span>
-            Vendors and the soap section will fully be ready soon. For now, DSV Soap is the only
-            soap vendor. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>.
-            Choose 1, 5 or 10 litres, then set how many you need.
+            DSV Soap is open now. Buy soap by the litre or the Krispy Creamy Seasoned Sharwama for
+            ₦3,500. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>. Choose
+            1, 5 or 10 litres of soap, then set how many you need.
           </span>
           {!activeStore && (
             <Link to="/market?store=dsv-soap" className="text-link">

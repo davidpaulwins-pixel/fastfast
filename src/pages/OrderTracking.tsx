@@ -341,6 +341,54 @@ export function OrderTracking() {
             </section>
           )}
 
+          {order.rider && !isDelivered && !isAwaitingPayment && (
+            <section className="track-card rider-map-card">
+              <div className="section-head small-head">
+                <div>
+                  <span className="eyebrow">Rider map</span>
+                  <h2>
+                    {order.riderLocation
+                      ? 'Your rider on the map'
+                      : 'Waiting for your rider to share location'}
+                  </h2>
+                </div>
+                {order.riderLocation && <span className="live-chip">Live map</span>}
+              </div>
+              {order.riderLocation ? (
+                <>
+                  <div className="track-map">
+                    <iframe
+                      title={`Map showing rider ${order.rider.name}`}
+                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${order.riderLocation.lng - 0.01}%2C${order.riderLocation.lat - 0.008}%2C${order.riderLocation.lng + 0.01}%2C${order.riderLocation.lat + 0.008}&layer=mapnik&marker=${order.riderLocation.lat}%2C${order.riderLocation.lng}`}
+                      loading="lazy"
+                    />
+                  </div>
+                  <p className="form-note">
+                    Last updated{' '}
+                    {new Date(order.riderLocation.updatedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    . The map updates as your rider moves.{' '}
+                    <a
+                      className="text-link"
+                      href={`https://www.google.com/maps/search/?api=1&query=${order.riderLocation.lat},${order.riderLocation.lng}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open in Maps
+                    </a>
+                  </p>
+                </>
+              ) : (
+                <p className="form-note">
+                  Your rider can share live location from the rider dashboard. This section updates
+                  automatically every few seconds.
+                </p>
+              )}
+            </section>
+          )}
+
           {!isDelivered && !isAwaitingPayment && order.deliveryCode && (
             <section className="track-card delivery-code-card">
               <div>

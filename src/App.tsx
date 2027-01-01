@@ -8,9 +8,15 @@ import { Orders } from './pages/Orders';
 import { PartnerPay } from './pages/PartnerPay';
 import { SendPackage } from './pages/SendPackage';
 import { Login } from './pages/Login';
+import { ForgotPassword } from './pages/ForgotPassword';
+import { ResetPassword } from './pages/ResetPassword';
 import { RegisterVendor } from './pages/RegisterVendor';
 import { RegisterRider } from './pages/RegisterRider';
 import { RegisterCustomer } from './pages/RegisterCustomer';
+import { RegisterProvider } from './pages/RegisterProvider';
+import { Services } from './pages/Services';
+import { RequestTracking } from './pages/RequestTracking';
+import { ProviderDashboard } from './pages/ProviderDashboard';
 import { VendorDashboard } from './pages/VendorDashboard';
 import { RiderDashboard } from './pages/RiderDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
@@ -25,13 +31,19 @@ export default function App() {
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/order/:orderId" element={<OrderTracking />} />
         <Route path="/orders" element={<Orders />} />
+        <Route path="/services" element={<Services />} />
+        <Route path="/request/:requestId" element={<RequestTracking />} />
         <Route path="/partner" element={<PartnerPay />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/register/vendor" element={<RegisterVendor />} />
         <Route path="/register/rider" element={<RegisterRider />} />
         <Route path="/register/customer" element={<RegisterCustomer />} />
+        <Route path="/register/provider" element={<RegisterProvider />} />
         <Route path="/vendor" element={<VendorDashboard />} />
         <Route path="/rider" element={<RiderDashboard />} />
+        <Route path="/provider" element={<ProviderDashboard />} />
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

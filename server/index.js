@@ -46,6 +46,9 @@ const SHIPMENT_SIZES = {
   bulky: { label: 'Bulky', price: 15000 },
 };
 
+const PROVIDER_TYPES = ['barber', 'hair_salon', 'nail_salon', 'car_wash', 'mechanic'];
+const ALL_SERVICE_TYPES = [...PROVIDER_TYPES, 'groceries'];
+
 const SESSION_COOKIE = 'fastfast_session';
 const SESSION_DAYS = 30;
 const isProduction = process.env.NODE_ENV === 'production';
@@ -69,7 +72,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer')),
+    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider')),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
     created_at TEXT NOT NULL
   );
@@ -141,6 +144,49 @@ db.exec(`
     PRIMARY KEY (order_id, store_id)
   );
 
+  CREATE TABLE IF NOT EXISTS order_locations (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS provider_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    service_type TEXT NOT NULL CHECK (service_type IN ('barber', 'hair_salon', 'nail_salon', 'car_wash', 'mechanic')),
+    business_name TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    address TEXT,
+    description TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS service_requests (
+    id TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    service_type TEXT NOT NULL CHECK (service_type IN ('barber', 'hair_salon', 'nail_salon', 'car_wash', 'mechanic', 'groceries')),
+    city_id TEXT NOT NULL,
+    customer_user_id INTEGER REFERENCES users(id),
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'completed', 'cancelled')),
+    provider_user_id INTEGER REFERENCES users(id),
+    accepted_at TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS ledger_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entry_key TEXT NOT NULL UNIQUE,
@@ -164,6 +210,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(fulfillment_status);
   CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(party_user_id);
   CREATE INDEX IF NOT EXISTS idx_ledger_status ON ledger_entries(status);
+  CREATE INDEX IF NOT EXISTS idx_service_requests_lookup ON service_requests(service_type, city_id, status);
+  CREATE INDEX IF NOT EXISTS idx_service_requests_customer ON service_requests(customer_user_id);
+  CREATE INDEX IF NOT EXISTS idx_service_requests_provider ON service_requests(provider_user_id);
 `);
 
 /* Existing databases need the OTP flag column added once. */
@@ -172,10 +221,10 @@ if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
   db.exec('ALTER TABLE ledger_entries ADD COLUMN otp_required INTEGER NOT NULL DEFAULT 0;');
 }
 
-/* Existing databases need the customer role allowed in the users table. */
+/* Existing databases need the customer and provider roles allowed in the users table. */
 const usersTableSql =
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql || '';
-if (!usersTableSql.includes("'customer'")) {
+if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'")) {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -186,7 +235,7 @@ if (!usersTableSql.includes("'customer'")) {
         password_hash TEXT NOT NULL,
         full_name TEXT NOT NULL,
         phone TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer')),
+        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider')),
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
         created_at TEXT NOT NULL
       );
@@ -408,6 +457,22 @@ function publicBaseUrl(req) {
   return `${protocol}://${host}`;
 }
 
+async function sendEmail({ to, subject, text }) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return false;
+  const from = process.env.EMAIL_FROM || 'FASTFAST <onboarding@resend.dev>';
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [to], subject, text }),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Email service failed (${response.status}): ${detail.slice(0, 200)}`);
+  }
+  return true;
+}
+
 function parseCookies(req) {
   const header = req.headers.cookie || '';
   const cookies = {};
@@ -502,6 +567,19 @@ function userProfile(row) {
         bankCode: profile.bank_code,
         accountLast4: profile.account_number.slice(-4),
         payoutReady: Boolean(profile.recipient_code),
+      });
+    }
+  }
+  if (row.role === 'provider') {
+    const profile = db.prepare('SELECT * FROM provider_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        serviceType: profile.service_type,
+        businessName: profile.business_name,
+        cityId: profile.city_id,
+        area: profile.area,
+        address: profile.address,
+        description: profile.description,
       });
     }
   }
@@ -761,6 +839,13 @@ function getOrderStores(orderId) {
     }));
 }
 
+function getRiderLocation(orderId) {
+  const row = db
+    .prepare('SELECT lat, lng, updated_at FROM order_locations WHERE order_id = ?')
+    .get(orderId);
+  return row ? { lat: row.lat, lng: row.lng, updatedAt: row.updated_at } : null;
+}
+
 function orderForCustomer(order, includeSecret = 0) {
   const totals = parseJson(order.totals_json);
   const result = {
@@ -780,6 +865,7 @@ function orderForCustomer(order, includeSecret = 0) {
     totals,
     shares: totals?.shares || parseJson(order.shares_json),
     rider: getRiderForOrder(order),
+    riderLocation: getRiderLocation(order.id),
     stores: getOrderStores(order.id),
     paidAt: order.paid_at,
     acceptedAt: order.accepted_at,
@@ -897,6 +983,129 @@ function ledgerForUser(userId, partyType) {
       paymentMethod: entry.payment_method,
       orderPaymentStatus: entry.order_payment_status,
     }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Service requests and providers                                              */
+/* -------------------------------------------------------------------------- */
+
+function newServiceRequestId() {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const stamp = Date.now().toString(36).toUpperCase().slice(-5);
+    const id = `SR-${stamp}${crypto.randomInt(10, 100)}`;
+    if (!db.prepare('SELECT 1 FROM service_requests WHERE id = ?').get(id)) return id;
+  }
+  return `SR-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+}
+
+function getServiceRequestRow(id) {
+  return db.prepare('SELECT * FROM service_requests WHERE id = ?').get(id);
+}
+
+function buildServiceRequest(body) {
+  const serviceType = String(body?.serviceType ?? '');
+  if (!ALL_SERVICE_TYPES.includes(serviceType)) {
+    throw new HttpError(400, 'Choose a service from the list.');
+  }
+  const city = CITY_MAP[body?.cityId];
+  if (!city) throw new HttpError(400, 'Choose a city we serve.');
+  const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+  const phone = cleanNigerianPhone(body.phone);
+  let details;
+
+  if (['barber', 'hair_salon', 'nail_salon'].includes(serviceType)) {
+    details = {
+      service: cleanText(body.service, { field: 'Service', min: 2, max: 120 }),
+      time: cleanText(body.time, { field: 'Time', min: 2, max: 100 }),
+      notes: cleanText(body.notes, { field: 'Note', min: 1, max: 500, optional: true }) || '',
+    };
+  } else if (serviceType === 'car_wash') {
+    details = {
+      vehicle: cleanText(body.vehicle, { field: 'Vehicle', min: 2, max: 100 }),
+      address: cleanText(body.address, { field: 'Address', min: 3, max: 250 }),
+      time: cleanText(body.time, { field: 'Time', min: 2, max: 100 }),
+      notes: cleanText(body.notes, { field: 'Note', min: 1, max: 500, optional: true }) || '',
+    };
+  } else if (serviceType === 'mechanic') {
+    details = {
+      vehicle: cleanText(body.vehicle, { field: 'Vehicle', min: 2, max: 100 }),
+      problem: cleanText(body.problem, { field: 'Problem', min: 2, max: 100 }),
+      problemDetails: cleanText(body.problemDetails, { field: 'Problem details', min: 3, max: 500 }),
+      location: cleanText(body.location, { field: 'Location', min: 3, max: 250 }),
+      time: cleanText(body.time, { field: 'Time', min: 2, max: 100, optional: true }) || '',
+    };
+  } else {
+    let budget = null;
+    if (body.budget !== undefined && body.budget !== null && String(body.budget).trim() !== '') {
+      const value = Number(body.budget);
+      if (!Number.isFinite(value) || value < 0 || value > 100000000) {
+        throw new HttpError(400, 'Enter a valid budget in naira.');
+      }
+      budget = Math.round(value);
+    }
+    details = {
+      list: cleanText(body.list, { field: 'Grocery list', min: 3, max: 1500 }),
+      budget,
+      address: cleanText(body.address, { field: 'Delivery address', min: 3, max: 250 }),
+      time: cleanText(body.time, { field: 'Time', min: 2, max: 100, optional: true }) || '',
+      notes: cleanText(body.notes, { field: 'Note', min: 1, max: 500, optional: true }) || '',
+    };
+  }
+
+  return { serviceType, city, fullName, phone, details };
+}
+
+function providerForRequest(row) {
+  if (!row.provider_user_id) return null;
+  if (row.service_type === 'groceries') {
+    const rider = db
+      .prepare(
+        `SELECT u.full_name, u.phone, rp.bike_number
+         FROM users u LEFT JOIN rider_profiles rp ON rp.user_id = u.id
+         WHERE u.id = ?`,
+      )
+      .get(row.provider_user_id);
+    if (!rider) return null;
+    return {
+      kind: 'rider',
+      name: rider.full_name,
+      phone: rider.phone,
+      bike: rider.bike_number || 'Rider',
+    };
+  }
+  const provider = db
+    .prepare(
+      `SELECT u.full_name, u.phone, pp.business_name, pp.area, pp.address
+       FROM users u LEFT JOIN provider_profiles pp ON pp.user_id = u.id
+       WHERE u.id = ?`,
+    )
+    .get(row.provider_user_id);
+  if (!provider) return null;
+  return {
+    kind: 'provider',
+    name: provider.full_name,
+    businessName: provider.business_name,
+    phone: provider.phone,
+    area: provider.area,
+    address: provider.address,
+  };
+}
+
+function serviceRequestView(row) {
+  return {
+    id: row.id,
+    serviceType: row.service_type,
+    cityId: row.city_id,
+    cityName: CITY_MAP[row.city_id]?.name || row.city_id,
+    status: row.status,
+    customer: { fullName: row.customer_name, phone: row.customer_phone },
+    details: parseJson(row.details_json, {}),
+    provider: row.provider_user_id ? providerForRequest(row) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    acceptedAt: row.accepted_at,
+    completedAt: row.completed_at,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1148,6 +1357,71 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 app.post(
+  '/api/auth/forgot-password',
+  asyncRoute(async (req, res) => {
+    const email = cleanEmail(req.body?.email);
+    if (!process.env.RESEND_API_KEY) {
+      throw new HttpError(
+        503,
+        'Password reset email is not set up on this server yet. Contact FASTFAST support to reset your password.',
+      );
+    }
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const message =
+      'If an account exists for that email, we sent a reset link. Check your inbox and spam folder.';
+    if (!user || user.status !== 'active') return res.json({ message });
+    const token = crypto.randomBytes(32).toString('hex');
+    const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(user.id);
+    db.prepare(
+      'INSERT INTO password_resets (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    ).run(hashToken(token), user.id, expires, now());
+    const link = `${publicBaseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
+    try {
+      await sendEmail({
+        to: email,
+        subject: 'Reset your FASTFAST password',
+        text: `Hello ${user.full_name},\n\nUse this link to choose a new FASTFAST password. The link works once and expires in 30 minutes.\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
+      });
+    } catch (error) {
+      console.error('[forgot password]', error.message);
+      throw new HttpError(502, 'Could not send the reset email right now. Please try again.');
+    }
+    return res.json({ message });
+  }),
+);
+
+app.post(
+  '/api/auth/reset-password',
+  asyncRoute(async (req, res) => {
+    const token = String(req.body?.token ?? '').trim();
+    if (!token) throw new HttpError(400, 'This reset link is not valid.');
+    const password = cleanPassword(req.body?.password);
+    const reset = db
+      .prepare('SELECT * FROM password_resets WHERE token_hash = ?')
+      .get(hashToken(token));
+    if (!reset || reset.used_at || reset.expires_at <= now()) {
+      throw new HttpError(400, 'This reset link is expired or already used. Request a new one.');
+    }
+    const passwordHash = await bcrypt.hash(password, 10);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, reset.user_id);
+      db.prepare('UPDATE password_resets SET used_at = ? WHERE token_hash = ?').run(
+        now(),
+        reset.token_hash,
+      );
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(reset.user_id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    res.json({ ok: true, message: 'Password updated. Log in with your new password.' });
+  }),
+);
+
+app.post(
   '/api/auth/register/vendor',
   asyncRoute(async (req, res) => {
     const body = req.body || {};
@@ -1262,6 +1536,139 @@ app.post(
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(result.lastInsertRowid));
     createSession(req, res, user.id);
     res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
+app.post(
+  '/api/auth/register/provider',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const serviceType = String(body.serviceType ?? '');
+    if (!PROVIDER_TYPES.includes(serviceType)) {
+      throw new HttpError(400, 'Choose the service you offer.');
+    }
+    const businessName = cleanText(body.businessName, { field: 'Business name', min: 2, max: 120 });
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    if (!CITY_MAP[body.cityId]) throw new HttpError(400, 'Choose your city.');
+    const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+    const address =
+      cleanText(body.address, { field: 'Address', min: 2, max: 200, optional: true }) || '';
+    const description =
+      cleanText(body.description, { field: 'Description', min: 1, max: 500, optional: true }) || '';
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+
+    let userId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'provider', 'active', stamp);
+      userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO provider_profiles
+          (user_id, service_type, business_name, city_id, area, address, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, serviceType, businessName, body.cityId, area, address, description, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    createSession(req, res, userId);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
+app.get('/api/service-providers', (req, res) => {
+  const type = String(req.query.type ?? '');
+  const cityId = String(req.query.cityId ?? '');
+  if (!PROVIDER_TYPES.includes(type) || !CITY_MAP[cityId]) {
+    return res.json({ providers: [] });
+  }
+  const rows = db
+    .prepare(
+      `SELECT u.full_name, u.phone, pp.user_id, pp.service_type, pp.business_name,
+              pp.city_id, pp.area, pp.address, pp.description, pp.created_at
+       FROM provider_profiles pp JOIN users u ON u.id = pp.user_id
+       WHERE u.role = 'provider' AND u.status = 'active'
+         AND pp.service_type = ? AND pp.city_id = ?
+       ORDER BY pp.business_name ASC`,
+    )
+    .all(type, cityId);
+  return res.json({
+    providers: rows.map((row) => ({
+      id: row.user_id,
+      businessName: row.business_name,
+      fullName: row.full_name,
+      serviceType: row.service_type,
+      cityId: row.city_id,
+      area: row.area,
+      address: row.address,
+      description: row.description,
+      phone: row.phone,
+      createdAt: row.created_at,
+    })),
+  });
+});
+
+app.post(
+  '/api/service-requests',
+  asyncRoute(async (req, res) => {
+    const draft = buildServiceRequest(req.body);
+    const accountCustomer =
+      req.user && req.user.role === 'customer' && req.user.status === 'active' ? req.user : null;
+    const id = newServiceRequestId();
+    const accessToken = crypto.randomBytes(24).toString('hex');
+    const stamp = now();
+    db.prepare(
+      `INSERT INTO service_requests
+        (id, access_token, service_type, city_id, customer_user_id, customer_name,
+         customer_phone, details_json, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    ).run(
+      id,
+      accessToken,
+      draft.serviceType,
+      draft.city.id,
+      accountCustomer ? accountCustomer.id : null,
+      draft.fullName,
+      draft.phone,
+      JSON.stringify(draft.details),
+      stamp,
+      stamp,
+    );
+    res.status(201).json({
+      request: serviceRequestView(getServiceRequestRow(id)),
+      accessToken,
+    });
+  }),
+);
+
+app.get(
+  '/api/service-requests/:id',
+  asyncRoute(async (req, res) => {
+    const row = getServiceRequestRow(req.params.id);
+    const token = String(req.query.t ?? '');
+    const isOwner =
+      req.user &&
+      req.user.role === 'customer' &&
+      row &&
+      row.customer_user_id === req.user.id;
+    if (!row || ((!token || token !== row.access_token) && !isOwner)) {
+      throw new HttpError(404, 'Request not found. Check your request link.');
+    }
+    res.json({ request: serviceRequestView(row) });
   }),
 );
 
@@ -1406,6 +1813,17 @@ app.get(
       .prepare('SELECT * FROM orders WHERE customer_user_id = ? ORDER BY created_at DESC LIMIT 100')
       .all(req.user.id);
     res.json({ orders: rows.map((row) => orderForCustomer(row, 1)) });
+  }),
+);
+
+app.get(
+  '/api/customer/requests',
+  requireRole('customer'),
+  asyncRoute(async (req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM service_requests WHERE customer_user_id = ? ORDER BY created_at DESC LIMIT 100')
+      .all(req.user.id);
+    res.json({ requests: rows.map(serviceRequestView) });
   }),
 );
 
@@ -1728,6 +2146,28 @@ app.post(
   }),
 );
 
+app.post(
+  '/api/rider/jobs/:id/location',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const order = getOrderRow(req.params.id);
+    if (!order || order.rider_user_id !== req.user.id) throw new HttpError(404, 'Job not found.');
+    if (!['rider_assigned', 'picked_up', 'on_the_way'].includes(order.fulfillment_status)) {
+      throw new HttpError(409, 'Location sharing is only for active deliveries.');
+    }
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      throw new HttpError(400, 'Location is not valid.');
+    }
+    db.prepare(
+      `INSERT INTO order_locations (order_id, lat, lng, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(order_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, updated_at = excluded.updated_at`,
+    ).run(order.id, lat, lng, now());
+    res.json({ ok: true, location: getRiderLocation(order.id) });
+  }),
+);
+
 app.get(
   '/api/rider/summary',
   requireRole('rider'),
@@ -1748,6 +2188,180 @@ app.get(
       balance: balanceFromEntries(entries),
       entries,
     });
+  }),
+);
+
+/* ------------------------------ Provider API ------------------------------- */
+
+app.get(
+  '/api/provider/requests',
+  requireRole('provider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM provider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Provider profile not found.');
+    const pending = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE service_type = ? AND city_id = ? AND status = 'pending' AND provider_user_id IS NULL
+         ORDER BY created_at ASC LIMIT 100`,
+      )
+      .all(profile.service_type, profile.city_id);
+    const mine = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE provider_user_id = ? AND service_type = ? AND status = 'accepted'
+         ORDER BY accepted_at DESC`,
+      )
+      .all(req.user.id, profile.service_type);
+    const completed = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE provider_user_id = ? AND service_type = ? AND status = 'completed'
+         ORDER BY completed_at DESC LIMIT 50`,
+      )
+      .all(req.user.id, profile.service_type);
+    res.json({
+      profile: {
+        serviceType: profile.service_type,
+        businessName: profile.business_name,
+        cityId: profile.city_id,
+        cityName: CITY_MAP[profile.city_id]?.name || profile.city_id,
+        area: profile.area,
+        address: profile.address,
+        description: profile.description,
+      },
+      pending: pending.map(serviceRequestView),
+      mine: mine.map(serviceRequestView),
+      completed: completed.map(serviceRequestView),
+    });
+  }),
+);
+
+app.post(
+  '/api/provider/requests/:id/accept',
+  requireRole('provider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM provider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Provider profile not found.');
+    const row = getServiceRequestRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Request not found.');
+    if (row.service_type !== profile.service_type || row.city_id !== profile.city_id) {
+      throw new HttpError(403, 'This request is not in your service area.');
+    }
+    if (row.status !== 'pending' || row.provider_user_id) {
+      throw new HttpError(409, 'Another provider has already accepted this request.');
+    }
+    const stamp = now();
+    const result = db
+      .prepare(
+        `UPDATE service_requests
+         SET provider_user_id = ?, status = 'accepted', accepted_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'pending' AND provider_user_id IS NULL`,
+      )
+      .run(req.user.id, stamp, stamp, row.id);
+    if (result.changes === 0) {
+      throw new HttpError(409, 'Another provider has already accepted this request.');
+    }
+    res.json({ request: serviceRequestView(getServiceRequestRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/provider/requests/:id/complete',
+  requireRole('provider'),
+  asyncRoute(async (req, res) => {
+    const row = getServiceRequestRow(req.params.id);
+    if (!row || row.provider_user_id !== req.user.id || row.service_type === 'groceries') {
+      throw new HttpError(404, 'Request not found.');
+    }
+    if (row.status !== 'accepted') throw new HttpError(409, 'This request is not active.');
+    const stamp = now();
+    db.prepare(
+      `UPDATE service_requests SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+    res.json({ request: serviceRequestView(getServiceRequestRow(row.id)) });
+  }),
+);
+
+/* --------------------------- Rider grocery errands -------------------------- */
+
+app.get(
+  '/api/rider/grocery-requests',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const pending = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE service_type = 'groceries' AND city_id = ? AND status = 'pending'
+           AND provider_user_id IS NULL
+         ORDER BY created_at ASC LIMIT 50`,
+      )
+      .all(profile.city_id);
+    const mine = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE service_type = 'groceries' AND provider_user_id = ? AND status = 'accepted'
+         ORDER BY accepted_at DESC`,
+      )
+      .all(req.user.id);
+    const completed = db
+      .prepare(
+        `SELECT * FROM service_requests
+         WHERE service_type = 'groceries' AND provider_user_id = ? AND status = 'completed'
+         ORDER BY completed_at DESC LIMIT 20`,
+      )
+      .all(req.user.id);
+    res.json({
+      pending: pending.map(serviceRequestView),
+      mine: mine.map(serviceRequestView),
+      completed: completed.map(serviceRequestView),
+    });
+  }),
+);
+
+app.post(
+  '/api/rider/grocery-requests/:id/accept',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM rider_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Rider profile not found.');
+    const row = getServiceRequestRow(req.params.id);
+    if (!row || row.service_type !== 'groceries') throw new HttpError(404, 'Grocery request not found.');
+    if (row.city_id !== profile.city_id) throw new HttpError(403, 'This grocery request is not in your city.');
+    if (row.status !== 'pending' || row.provider_user_id) {
+      throw new HttpError(409, 'Another rider has already accepted this grocery request.');
+    }
+    const stamp = now();
+    const result = db
+      .prepare(
+        `UPDATE service_requests
+         SET provider_user_id = ?, status = 'accepted', accepted_at = ?, updated_at = ?
+         WHERE id = ? AND service_type = 'groceries' AND status = 'pending' AND provider_user_id IS NULL`,
+      )
+      .run(req.user.id, stamp, stamp, row.id);
+    if (result.changes === 0) {
+      throw new HttpError(409, 'Another rider has already accepted this grocery request.');
+    }
+    res.json({ request: serviceRequestView(getServiceRequestRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/rider/grocery-requests/:id/complete',
+  requireRole('rider'),
+  asyncRoute(async (req, res) => {
+    const row = getServiceRequestRow(req.params.id);
+    if (!row || row.service_type !== 'groceries' || row.provider_user_id !== req.user.id) {
+      throw new HttpError(404, 'Grocery request not found.');
+    }
+    if (row.status !== 'accepted') throw new HttpError(409, 'This grocery request is not active.');
+    const stamp = now();
+    db.prepare(
+      `UPDATE service_requests SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+    res.json({ request: serviceRequestView(getServiceRequestRow(row.id)) });
   }),
 );
 

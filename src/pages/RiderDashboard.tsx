@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Banknote,
   Bike,
@@ -10,14 +10,20 @@ import {
   Wallet,
 } from 'lucide-react';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { ServiceRequestDetailsList } from '../components/ServiceRequestDetailsList';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 import { STORE_MAP } from '../data';
 import {
+  acceptRiderGroceryRequest,
   acceptRiderJob,
+  completeRiderGroceryRequest,
   deliverRiderJob,
+  getRiderGroceryRequests,
   getRiderJobs,
   getRiderSummary,
   updateRiderJobStatus,
+  updateRiderLocation,
+  type GroceryRequests,
   type LedgerEntry,
   type RiderJob,
   type RiderJobs,
@@ -35,6 +41,7 @@ const LEDGER_LABELS: Record<LedgerEntry['status'], string> = {
 };
 
 const EMPTY_JOBS: RiderJobs = { available: [], mine: [], completed: [] };
+const EMPTY_GROCERY: GroceryRequests = { pending: [], mine: [], completed: [] };
 
 function riderJobLabel(job: RiderJob): string {
   if (job.status === 'rider_assigned') return 'Go to pickup';
@@ -116,20 +123,33 @@ export function RiderDashboard() {
   const { user, loading: authLoading, logout } = useAuth();
   const navigate = useNavigate();
   const [jobs, setJobs] = useState<RiderJobs>(EMPTY_JOBS);
+  const [groceryRequests, setGroceryRequests] = useState<GroceryRequests>(EMPTY_GROCERY);
   const [summary, setSummary] = useState<RiderSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [busyGroceryId, setBusyGroceryId] = useState<string | null>(null);
+  const [groceryError, setGroceryError] = useState('');
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [jobErrors, setJobErrors] = useState<Record<string, string>>({});
   const [refreshing, setRefreshing] = useState(false);
+  const [sharingJobId, setSharingJobId] = useState<string | null>(null);
+  const [locationNote, setLocationNote] = useState<Record<string, string>>({});
+  const [locationError, setLocationError] = useState<Record<string, string>>({});
+  const watchRef = useRef<number | null>(null);
+  const lastSentRef = useRef(0);
 
   const load = useCallback(async (silent = false) => {
     try {
-      const [jobsResult, summaryResult] = await Promise.all([getRiderJobs(), getRiderSummary()]);
+      const [jobsResult, summaryResult, groceryResult] = await Promise.all([
+        getRiderJobs(),
+        getRiderSummary(),
+        getRiderGroceryRequests(),
+      ]);
       setJobs(jobsResult);
       setSummary(summaryResult);
+      setGroceryRequests(groceryResult);
       setError('');
     } catch (caught) {
       if (!silent) {
@@ -146,6 +166,20 @@ export function RiderDashboard() {
     const timer = window.setInterval(() => void load(true), 15000);
     return () => window.clearInterval(timer);
   }, [user, load]);
+
+  useEffect(() => {
+    return () => {
+      if (watchRef.current !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(watchRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sharingJobId && !jobs.mine.some((job) => job.id === sharingJobId)) {
+      stopSharing();
+    }
+  }, [jobs.mine, sharingJobId]);
 
   if (authLoading) {
     return (
@@ -216,6 +250,86 @@ export function RiderDashboard() {
       }));
     } finally {
       setBusyJobId(null);
+    }
+  }
+
+  function stopSharing() {
+    if (watchRef.current !== null && 'geolocation' in navigator) {
+      navigator.geolocation.clearWatch(watchRef.current);
+    }
+    watchRef.current = null;
+    setSharingJobId(null);
+  }
+
+  function startSharing(job: RiderJob) {
+    if (!('geolocation' in navigator)) {
+      setLocationError((prev) => ({ ...prev, [job.id]: 'This browser cannot share location.' }));
+      return;
+    }
+    stopSharing();
+    setLocationError((prev) => ({ ...prev, [job.id]: '' }));
+    setLocationNote((prev) => ({ ...prev, [job.id]: 'Getting your location…' }));
+    lastSentRef.current = 0;
+    setSharingJobId(job.id);
+    watchRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const stamp = Date.now();
+        if (stamp - lastSentRef.current < 8000) return;
+        lastSentRef.current = stamp;
+        void updateRiderLocation(job.id, position.coords.latitude, position.coords.longitude)
+          .then(() => {
+            setLocationNote((prev) => ({
+              ...prev,
+              [job.id]: `Live location shared. Updated ${new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}.`,
+            }));
+          })
+          .catch((caught) => {
+            setLocationError((prev) => ({
+              ...prev,
+              [job.id]: caught instanceof Error ? caught.message : 'Could not share your location.',
+            }));
+          });
+      },
+      (geoError) => {
+        setLocationError((prev) => ({
+          ...prev,
+          [job.id]:
+            geoError.code === 1
+              ? 'Location permission was blocked. Allow location access in your browser and try again.'
+              : 'Could not get your location. Check that GPS or location services are on.',
+        }));
+        stopSharing();
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
+    );
+  }
+
+  async function acceptGrocery(requestId: string) {
+    setBusyGroceryId(requestId);
+    setGroceryError('');
+    try {
+      await acceptRiderGroceryRequest(requestId);
+      await load(true);
+    } catch (caught) {
+      setGroceryError(caught instanceof Error ? caught.message : 'Could not accept this grocery request.');
+    } finally {
+      setBusyGroceryId(null);
+    }
+  }
+
+  async function completeGrocery(requestId: string) {
+    setBusyGroceryId(requestId);
+    setGroceryError('');
+    try {
+      await completeRiderGroceryRequest(requestId);
+      await load(true);
+    } catch (caught) {
+      setGroceryError(caught instanceof Error ? caught.message : 'Could not complete this grocery request.');
+    } finally {
+      setBusyGroceryId(null);
     }
   }
 
@@ -432,6 +546,34 @@ export function RiderDashboard() {
 
                         <JobRoute job={job} masked={false} />
 
+                        <div className="job-location-row">
+                          <div>
+                            <strong>Live location for the customer</strong>
+                            <span className="dash-action-note">
+                              {locationNote[job.id] ||
+                                'Share your location so the customer can see you on the map.'}
+                            </span>
+                          </div>
+                          {sharingJobId === job.id ? (
+                            <button type="button" className="btn btn-ghost" onClick={stopSharing}>
+                              Stop sharing
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              onClick={() => startSharing(job)}
+                            >
+                              Share live location
+                            </button>
+                          )}
+                        </div>
+                        {locationError[job.id] && (
+                          <div className="form-error" role="alert">
+                            {locationError[job.id]}
+                          </div>
+                        )}
+
                         <div className="dash-customer">
                           <div className="dash-contact-row">
                             <a href={`tel:${job.customer.phone}`} className="dash-contact-link">
@@ -511,6 +653,116 @@ export function RiderDashboard() {
                   );
                 })}
               </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Grocery errands</span>
+                <h2>Grocery requests in {cityName}</h2>
+              </div>
+              <span className="dash-count">
+                {groceryRequests.pending.length} waiting
+              </span>
+            </div>
+            {groceryError && (
+              <div className="form-error" role="alert">
+                {groceryError}
+              </div>
+            )}
+            {groceryRequests.pending.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No grocery requests right now.</h3>
+                <p>
+                  When a customer in {cityName} sends a grocery list, it shows here. You can buy
+                  the items and bring them to the customer.
+                </p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {groceryRequests.pending.map((request) => (
+                  <article className="dash-card job-card" key={request.id}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{request.id}</span>
+                        <span className="order-date">{formatDate(request.createdAt)}</span>
+                      </div>
+                      <span className="status-pill status-pending">Grocery errand</span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-customer">
+                        <strong>{request.customer.fullName}</strong>
+                        <div className="dash-contact-row">
+                          <a href={`tel:${request.customer.phone}`} className="dash-contact-link">
+                            <Phone size={14} aria-hidden="true" /> {request.customer.phone}
+                          </a>
+                        </div>
+                      </div>
+                      <ServiceRequestDetailsList request={request} />
+                      <div className="dash-actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busyGroceryId === request.id}
+                          onClick={() => void acceptGrocery(request.id)}
+                        >
+                          {busyGroceryId === request.id ? 'Accepting…' : 'Accept grocery request'}
+                        </button>
+                        <span className="dash-action-note">
+                          Accepting shows the customer your name and number.
+                        </span>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {groceryRequests.mine.length > 0 && (
+              <>
+                <div className="section-head small-head">
+                  <div>
+                    <span className="eyebrow">Your errands</span>
+                    <h2>Grocery errands in progress</h2>
+                  </div>
+                  <span className="dash-count">{groceryRequests.mine.length} active</span>
+                </div>
+                <div className="vendor-orders">
+                  {groceryRequests.mine.map((request) => (
+                    <article className="dash-card job-card job-card-active" key={request.id}>
+                      <div className="dash-card-head">
+                        <div className="order-card-id">
+                          <span className="order-id">{request.id}</span>
+                          <span className="order-date">{formatDate(request.createdAt)}</span>
+                        </div>
+                        <span className="status-pill status-pending">In progress</span>
+                      </div>
+                      <div className="dash-card-body">
+                        <div className="dash-customer">
+                          <strong>{request.customer.fullName}</strong>
+                          <div className="dash-contact-row">
+                            <a href={`tel:${request.customer.phone}`} className="dash-contact-link">
+                              <Phone size={14} aria-hidden="true" /> {request.customer.phone}
+                            </a>
+                          </div>
+                        </div>
+                        <ServiceRequestDetailsList request={request} />
+                        <div className="dash-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyGroceryId === request.id}
+                            onClick={() => void completeGrocery(request.id)}
+                          >
+                            {busyGroceryId === request.id ? 'Saving…' : 'Mark completed'}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
             )}
           </section>
 

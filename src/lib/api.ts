@@ -9,7 +9,9 @@ import type {
   Speed,
 } from '../types';
 
-export type Role = 'vendor' | 'rider' | 'admin' | 'customer';
+export type Role = 'vendor' | 'rider' | 'admin' | 'customer' | 'provider';
+export type ProviderType = 'barber' | 'hair_salon' | 'nail_salon' | 'car_wash' | 'mechanic';
+export type ServiceType = ProviderType | 'groceries';
 export type AccountStatus = 'active' | 'pending' | 'suspended';
 export type OrderStatus =
   | 'pending_payment'
@@ -35,6 +37,11 @@ export interface AuthUser {
   storeId?: string;
   storeName?: string;
   cityId?: string;
+  serviceType?: ProviderType;
+  businessName?: string;
+  area?: string;
+  address?: string;
+  description?: string;
   bankName?: string;
   bankCode?: string;
   accountLast4?: string;
@@ -80,6 +87,7 @@ export interface ApiOrder {
   totals: CartTotals;
   shares: Shares;
   rider: Rider | null;
+  riderLocation: { lat: number; lng: number; updatedAt: string } | null;
   stores: OrderStoreView[];
   deliveryCode?: string;
   paidAt: string | null;
@@ -333,6 +341,108 @@ export interface RegisterCustomerPayload {
   password: string;
 }
 
+export interface RegisterProviderPayload {
+  serviceType: ProviderType;
+  businessName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  area: string;
+  address?: string;
+  description?: string;
+}
+
+export interface ServiceProvider {
+  id: number;
+  businessName: string;
+  fullName: string;
+  serviceType: ProviderType;
+  cityId: string;
+  area: string;
+  address: string | null;
+  description: string | null;
+  phone: string;
+  createdAt: string;
+}
+
+export interface ServiceRequestDetails {
+  service?: string;
+  time?: string;
+  notes?: string;
+  vehicle?: string;
+  address?: string;
+  location?: string;
+  problem?: string;
+  problemDetails?: string;
+  list?: string;
+  budget?: number | null;
+}
+
+export interface ServiceRequestProvider {
+  kind: 'provider' | 'rider';
+  name: string;
+  phone: string;
+  businessName?: string | null;
+  area?: string | null;
+  address?: string | null;
+  bike?: string;
+}
+
+export interface ServiceRequest {
+  id: string;
+  serviceType: ServiceType;
+  cityId: string;
+  cityName: string;
+  status: 'pending' | 'accepted' | 'completed' | 'cancelled';
+  customer: { fullName: string; phone: string };
+  details: ServiceRequestDetails;
+  provider: ServiceRequestProvider | null;
+  createdAt: string;
+  updatedAt: string;
+  acceptedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface ProviderRequests {
+  profile: {
+    serviceType: ProviderType;
+    businessName: string;
+    cityId: string;
+    cityName: string;
+    area: string;
+    address: string | null;
+    description: string | null;
+  };
+  pending: ServiceRequest[];
+  mine: ServiceRequest[];
+  completed: ServiceRequest[];
+}
+
+export interface GroceryRequests {
+  pending: ServiceRequest[];
+  mine: ServiceRequest[];
+  completed: ServiceRequest[];
+}
+
+export interface CreateServiceRequestPayload {
+  serviceType: ServiceType;
+  cityId: string;
+  fullName: string;
+  phone: string;
+  service?: string;
+  time?: string;
+  notes?: string;
+  vehicle?: string;
+  address?: string;
+  location?: string;
+  problem?: string;
+  problemDetails?: string;
+  list?: string;
+  budget?: number | string | null;
+}
+
 export interface RegisterRiderPayload {
   fullName: string;
   email: string;
@@ -413,6 +523,13 @@ export const getMe = () => api<{ user: AuthUser | null }>('/auth/me');
 export const login = (email: string, password: string) =>
   api<{ user: AuthUser }>('/auth/login', { method: 'POST', body: { email, password } });
 export const logout = () => api<{ ok: true }>('/auth/logout', { method: 'POST' });
+export const forgotPassword = (email: string) =>
+  api<{ message: string }>('/auth/forgot-password', { method: 'POST', body: { email } });
+export const resetPassword = (token: string, password: string) =>
+  api<{ ok: true; message: string }>('/auth/reset-password', {
+    method: 'POST',
+    body: { token, password },
+  });
 export const getAvailableStores = () => api<{ stores: StoreOption[] }>('/auth/stores');
 export const registerVendor = (payload: RegisterVendorPayload) =>
   api<{ message: string; status: 'pending' }>('/auth/register/vendor', { method: 'POST', body: payload });
@@ -420,6 +537,22 @@ export const registerRider = (payload: RegisterRiderPayload) =>
   api<{ user: AuthUser }>('/auth/register/rider', { method: 'POST', body: payload });
 export const registerCustomer = (payload: RegisterCustomerPayload) =>
   api<{ user: AuthUser }>('/auth/register/customer', { method: 'POST', body: payload });
+export const registerProvider = (payload: RegisterProviderPayload) =>
+  api<{ user: AuthUser }>('/auth/register/provider', { method: 'POST', body: payload });
+export const getServiceProviders = (type: ProviderType, cityId: string) =>
+  api<{ providers: ServiceProvider[] }>(
+    `/service-providers?type=${encodeURIComponent(type)}&cityId=${encodeURIComponent(cityId)}`,
+  );
+export const createServiceRequest = (payload: CreateServiceRequestPayload) =>
+  api<{ request: ServiceRequest; accessToken: string }>('/service-requests', {
+    method: 'POST',
+    body: payload,
+  });
+export const getServiceRequest = (requestId: string, token?: string) =>
+  api<{ request: ServiceRequest }>(
+    `/service-requests/${encodeURIComponent(requestId)}${token ? `?t=${encodeURIComponent(token)}` : ''}`,
+  );
+export const getCustomerRequests = () => api<{ requests: ServiceRequest[] }>('/customer/requests');
 export const getBanks = () => api<{ banks: { name: string; code: string }[] }>('/paystack/banks');
 
 /* Customer orders */
@@ -459,7 +592,32 @@ export const deliverRiderJob = (orderId: string, code: string) =>
     method: 'POST',
     body: { code },
   });
+export const updateRiderLocation = (orderId: string, lat: number, lng: number) =>
+  api<{ ok: true; location: { lat: number; lng: number; updatedAt: string } }>(
+    `/rider/jobs/${encodeURIComponent(orderId)}/location`,
+    { method: 'POST', body: { lat, lng } },
+  );
 export const getRiderSummary = () => api<RiderSummary>('/rider/summary');
+export const getRiderGroceryRequests = () => api<GroceryRequests>('/rider/grocery-requests');
+export const acceptRiderGroceryRequest = (requestId: string) =>
+  api<{ request: ServiceRequest }>(`/rider/grocery-requests/${encodeURIComponent(requestId)}/accept`, {
+    method: 'POST',
+  });
+export const completeRiderGroceryRequest = (requestId: string) =>
+  api<{ request: ServiceRequest }>(`/rider/grocery-requests/${encodeURIComponent(requestId)}/complete`, {
+    method: 'POST',
+  });
+
+/* Service providers */
+export const getProviderRequests = () => api<ProviderRequests>('/provider/requests');
+export const acceptProviderRequest = (requestId: string) =>
+  api<{ request: ServiceRequest }>(`/provider/requests/${encodeURIComponent(requestId)}/accept`, {
+    method: 'POST',
+  });
+export const completeProviderRequest = (requestId: string) =>
+  api<{ request: ServiceRequest }>(`/provider/requests/${encodeURIComponent(requestId)}/complete`, {
+    method: 'POST',
+  });
 
 /* Admin */
 export const getAdminOverview = () => api<AdminOverview>('/admin/overview');

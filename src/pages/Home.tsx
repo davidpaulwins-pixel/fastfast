@@ -28,6 +28,7 @@ import {
 } from '../data';
 import { formatNaira } from '../lib/format';
 import { calcShares } from '../lib/pricing';
+import { SERVICE_TYPES } from '../lib/services';
 
 export function Home() {
   const { cityId, city, setRequestOpen } = useStore();
@@ -250,6 +251,38 @@ export function Home() {
       <section className="section container">
         <div className="section-head">
           <div>
+            <span className="eyebrow">Services near you</span>
+            <h2>Book a barber, salon, car wash, mechanic or grocery errand.</h2>
+            <p>Send your name, number and time. A nearby shop or rider accepts and calls you.</p>
+          </div>
+          <Link to="/services" className="text-link">
+            All services <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        </div>
+        <div className="service-grid">
+          {SERVICE_TYPES.map((service) => (
+            <Link
+              key={service.id}
+              to={`/services?type=${service.id}`}
+              className="service-tile"
+              style={{ background: service.tint }}
+            >
+              <span className="service-tile-emoji" aria-hidden="true">
+                {service.emoji}
+              </span>
+              <span className="service-tile-text">
+                <strong>{service.shortTitle}</strong>
+                <small>{service.shortBlurb}</small>
+              </span>
+              <ArrowRight size={17} className="category-arrow" aria-hidden="true" />
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="section container">
+        <div className="section-head">
+          <div>
             <span className="eyebrow">Trending in {city.name}</span>
             <h2>Hot right now</h2>
           </div>
@@ -357,19 +390,19 @@ export function Home() {
       <section className="section container">
         <div className="section-head">
           <div>
-            <span className="eyebrow">New · DSV Soap</span>
-            <h2>Soap, by the litre. Straight to your door.</h2>
-            <p>Choose 1, 5 or 10 litres of DSV liquid soap, then set how many you need.</p>
+            <span className="eyebrow">Open now · DSV Soap</span>
+            <h2>Soap and sharwama. Straight to your door.</h2>
+            <p>Choose 1, 5 or 10 litres of DSV liquid soap, or the Krispy Creamy Seasoned Sharwama at ₦3,500.</p>
           </div>
           <Link to="/market?category=soap" className="text-link">
             Shop all soap <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
         <div className="soap-notice" role="note">
-          <strong>Heads up:</strong>
+          <strong>Open now:</strong>
           <span>
-            Vendors and the soap section will fully be ready soon. For now, DSV Soap is the only
-            soap vendor. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>.
+            DSV Soap is open. Buy soap by the litre or the Krispy Creamy Seasoned Sharwama for
+            ₦3,500. Call or WhatsApp <a href={`tel:${DSV_SOAP_PHONE}`}>{DSV_SOAP_PHONE}</a>.
           </span>
         </div>
         <div className="product-grid">

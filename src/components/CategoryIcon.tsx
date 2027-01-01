@@ -6,6 +6,7 @@ import {
   PlugZap,
   Send,
   Shirt,
+  ShoppingBag,
   ShoppingBasket,
   Sofa,
   Sparkles,
@@ -23,6 +24,7 @@ const ICONS: Record<string, LucideIcon> = {
   beauty: Sparkles,
   health: HeartPulse,
   soap: Droplets,
+  accessories: ShoppingBag,
   transport: Send,
   package: Package,
 };

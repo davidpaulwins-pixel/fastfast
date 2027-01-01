@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Bike, LockKeyhole, LogIn, ShieldCheck, Store, UserRound } from 'lucide-react';
+import { ArrowRight, Bike, BriefcaseBusiness, LockKeyhole, LogIn, ShieldCheck, Store, UserRound } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 
@@ -98,16 +98,18 @@ export function Login() {
           </form>
 
           <div className="auth-links">
+            <Link to="/forgot-password">Forgot your password?</Link>
             <span>New to FASTFAST?</span>
             <Link to="/register/customer">Create a customer account</Link>
             <Link to="/register/vendor">Create a vendor account</Link>
             <Link to="/register/rider">Create a rider account</Link>
+            <Link to="/register/provider">Create a service provider account</Link>
           </div>
         </section>
 
         <aside className="auth-side">
           <span className="eyebrow">One account for everyone</span>
-          <h2>Shop, sell, or ride with FASTFAST.</h2>
+          <h2>Shop, sell, ride or serve with FASTFAST.</h2>
           <div className="auth-role-list">
             <div className="auth-role">
               <span className="auth-role-icon auth-role-icon-orange">
@@ -134,6 +136,15 @@ export function Login() {
               <div>
                 <strong>Riders</strong>
                 <p>Accept jobs in your city, follow each delivery step, and track your 85% share.</p>
+              </div>
+            </div>
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-orange">
+                <BriefcaseBusiness size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Service providers</strong>
+                <p>Barbers, hair salons, nail salons, car wash and mechanics accept requests.</p>
               </div>
             </div>
             <div className="auth-role">

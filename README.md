@@ -9,7 +9,11 @@ Same-day delivery marketplace for food, appliances, furniture, market goods and 
 - **Admin console:** approve or reject pending vendors, see orders, revenue and the share ledger, and send Paystack payouts for available vendor and rider shares.
 - **Customer orders:** saved on the server, not in the browser. Customers get an order link, a live status timeline and a delivery code. Payment is either Paystack online payment or cash on delivery.
 - **Money rules:** item sales split 82% producer / 4% creator / 14% FASTFAST; delivery fees split 85% transporter / 15% FASTFAST. The server recalculates every price and share when an order is created.
-- **Soap section:** DSV Soap (`08146213519`) is the only soap vendor for now. DSV liquid soap comes in 1 L, 5 L and 10 L sizes, and customers set how many they need in the basket. The soap section shows a notice that vendors and the full soap section will be ready soon.
+- **Soap section:** DSV Soap (`08146213519`) is open now. DSV liquid soap comes in 1 L, 5 L and 10 L sizes, and customers set how many they need in the basket. The store also sells the Krispy Creamy Seasoned Sharwama for ₦3,500.
+- **Customer accounts:** customers can sign up, log in, see their orders and log out. Password reset sends a one-time link by email when `RESEND_API_KEY` is set.
+- **Live rider map:** a rider can share their live location from an active job. The customer sees the rider on an OpenStreetMap map on the order page.
+- **DP Accessories:** a store with perfumes, bras, pillow sheets, boxers, suitcases, towels, clothing, football boots and creams.
+- **Services:** customers send requests for barber shops, ladies hair salons, nail salons, car wash, mechanics and grocery errands. Barbers, salons, car wash vendors and mechanics create a provider account, log in and accept requests. Riders see grocery errand requests in their city. Customers can also call listed providers directly. FASTFAST does not take payment for service requests.
 - **Paystack:** checkout initialization, callbacks, signed webhooks, bank list, transfer recipients, payouts and payout status refresh. Online payments and payouts stay off until `PAYSTACK_SECRET_KEY` is set.
 
 ## What is not included yet
@@ -69,6 +73,8 @@ Copy `.env.example` to `.env` for local runs. Never commit `.env`.
 | `SEED_DEMO_ACCOUNTS` | Set `false` on a live server to skip demo vendor and rider accounts. |
 | `DEMO_VENDOR_PASSWORD`, `DEMO_RIDER_PASSWORD` | Change the demo account passwords when testing. |
 | `COOKIE_SECURE` | Set `true` when HTTPS ends before your proxy. |
+| `RESEND_API_KEY` | Resend API key for password reset emails. Without it, password reset is off. |
+| `EMAIL_FROM` | Sender for reset emails. Default `FASTFAST <onboarding@resend.dev>`. Use a verified domain address for real users. |
 
 ## Deploy a server you can keep using
 
@@ -118,9 +124,10 @@ Payments are shown as off on checkout when `PAYSTACK_SECRET_KEY` is missing. Cus
 - `server/catalog.json` — server-side store and price catalog, generated from `src/data.ts`.
 - `src/context/AuthContext.tsx` — login state for vendor, rider and admin.
 - `src/context/StoreContext.tsx` — basket, city, speed and order creation.
-- `src/pages/Login.tsx`, `RegisterVendor.tsx`, `RegisterRider.tsx` — account pages.
+- `src/pages/Login.tsx`, `RegisterVendor.tsx`, `RegisterRider.tsx`, `RegisterCustomer.tsx`, `RegisterProvider.tsx` — account pages.
 - `src/pages/VendorDashboard.tsx`, `RiderDashboard.tsx`, `AdminDashboard.tsx` — role dashboards.
 - `src/pages/Checkout.tsx`, `OrderTracking.tsx`, `Orders.tsx` — real customer ordering.
+- `src/pages/Services.tsx`, `RequestTracking.tsx`, `ProviderDashboard.tsx` — service requests, provider accounts and grocery errands.
 - `render.yaml` — Render Blueprint with a persistent disk.
 
 ## Backups

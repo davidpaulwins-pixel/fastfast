@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ClipboardList, Package } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { ArrowRight, ClipboardList, LogOut, Package } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { SmartImage } from '../components/SmartImage';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
@@ -11,7 +11,8 @@ import { orderStatusLabel } from '../lib/orderStatus';
 
 export function Orders() {
   const { orderAccess } = useStore();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -64,18 +65,30 @@ export function Orders() {
     };
   }, [orderAccess, user]);
 
+  async function handleLogout() {
+    await logout();
+    navigate('/', { replace: true });
+  }
+
   return (
     <div className="container page">
-      <div className="page-head">
-        <span className="eyebrow">
-          <ClipboardList size={15} aria-hidden="true" /> My orders
-        </span>
-        <h1>Your orders</h1>
-        <p>
-          {user?.role === 'customer'
-            ? 'Orders in your account, newest first. Open one to see live status, your delivery code and the fair-share receipt.'
-            : 'Orders placed on this device, newest first. Open one to see live status, your delivery code and the fair-share receipt.'}
-        </p>
+      <div className="page-head orders-head">
+        <div>
+          <span className="eyebrow">
+            <ClipboardList size={15} aria-hidden="true" /> My orders
+          </span>
+          <h1>Your orders</h1>
+          <p>
+            {user?.role === 'customer'
+              ? 'Orders in your account, newest first. Open one to see live status, your delivery code and the fair-share receipt.'
+              : 'Orders placed on this device, newest first. Open one to see live status, your delivery code and the fair-share receipt.'}
+          </p>
+        </div>
+        {user && (
+          <button type="button" className="btn btn-ghost" onClick={() => void handleLogout()}>
+            <LogOut size={16} aria-hidden="true" /> Log out
+          </button>
+        )}
       </div>
 
       {loading && orders.length === 0 ? (

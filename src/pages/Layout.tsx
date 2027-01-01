@@ -42,7 +42,9 @@ export function Layout() {
         ? 'Rider'
         : user.role === 'customer'
           ? 'Account'
-          : 'Admin'
+          : user.role === 'provider'
+            ? 'Provider'
+            : 'Admin'
     : 'Log in';
   const accountTo = user ? dashboardPath(user.role) : '/login';
 
@@ -93,6 +95,9 @@ export function Layout() {
             </NavLink>
             <NavLink to="/market" className={navClass}>
               Market
+            </NavLink>
+            <NavLink to="/services" className={navClass}>
+              Services
             </NavLink>
             <NavLink to="/send" className={navClass}>
               Send a package
@@ -156,7 +161,7 @@ export function Layout() {
               From the comfort of your home. Don’t stress — stress is for us.
             </p>
             <p>
-              Food, appliances, furniture, soap and parcels across town. Delivered the same day.
+              Food, appliances, furniture, soap, accessories and parcels across town. Plus barbers, salons, car wash and mechanics.
             </p>
             <button type="button" className="footer-request" onClick={() => setRequestOpen(true)}>
               Request something
@@ -170,16 +175,20 @@ export function Layout() {
             <Link to="/market?category=furniture">Furniture</Link>
             <Link to="/market?category=groceries">Groceries</Link>
             <Link to="/market?category=soap">DSV Soap</Link>
+            <Link to="/market?category=accessories">DP Accessories</Link>
             <Link to="/market">All categories</Link>
           </div>
 
           <div className="footer-col">
             <h4>Services</h4>
+            <Link to="/services">Book a service</Link>
+            <Link to="/services?type=groceries">Send a rider for groceries</Link>
             <Link to="/send">Send a package</Link>
             <Link to="/partner">Partner pay</Link>
             <Link to="/orders">My orders</Link>
             <Link to="/register/vendor">Sell on FASTFAST</Link>
             <Link to="/register/rider">Ride with FASTFAST</Link>
+            <Link to="/register/provider">List your service</Link>
             <Link to="/login">Log in or sign up</Link>
             <button type="button" onClick={() => setRequestOpen(true)}>
               Personal shopper
