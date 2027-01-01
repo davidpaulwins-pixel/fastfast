@@ -803,6 +803,8 @@ export interface RegisterProviderPayload {
   cityId: string;
   area: string;
   address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   description?: string;
 }
 
@@ -814,6 +816,8 @@ export interface ServiceProvider {
   cityId: string;
   area: string;
   address: string | null;
+  latitude: number | null;
+  longitude: number | null;
   description: string | null;
   phone: string;
   createdAt: string;

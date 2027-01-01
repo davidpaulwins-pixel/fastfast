@@ -39,6 +39,11 @@ export function RegisterProvider() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'saved' | 'error'>('idle');
+  const [locationMessage, setLocationMessage] = useState(
+    'Allow location access so customers can see you on the map.',
+  );
 
   if (authLoading) {
     return (
@@ -88,6 +93,8 @@ export function RegisterProvider() {
         cityId: form.cityId,
         area: form.area.trim(),
         address: form.address.trim() || undefined,
+        latitude: location?.latitude,
+        longitude: location?.longitude,
         description: form.description.trim() || undefined,
       });
       await refresh();
@@ -222,9 +229,47 @@ export function RegisterProvider() {
                   onChange={(event) => update('address', event.target.value)}
                   placeholder="Shop address or where you work"
                 />
-              </label>
-              <label className="field field-full">
-                <span>Short description (optional)</span>
+               </label>
+               <div className="field field-full">
+                 <span>Shop location on map (optional)</span>
+                 <button
+                   type="button"
+                   className="btn btn-ghost"
+                   disabled={locationStatus === 'loading'}
+                   onClick={() => {
+                     if (!('geolocation' in navigator)) {
+                       setLocationStatus('error');
+                       setLocationMessage('This browser cannot get your location.');
+                       return;
+                     }
+                     setLocationStatus('loading');
+                     navigator.geolocation.getCurrentPosition(
+                       (position) => {
+                         setLocation({
+                           latitude: position.coords.latitude,
+                           longitude: position.coords.longitude,
+                         });
+                         setLocationStatus('saved');
+                         setLocationMessage('Location saved. Customers can find you on the map.');
+                       },
+                       () => {
+                         setLocationStatus('error');
+                         setLocationMessage('Location was not allowed. You can still register without it.');
+                       },
+                       { enableHighAccuracy: true, timeout: 15000 },
+                     );
+                   }}
+                 >
+                   {locationStatus === 'loading'
+                     ? 'Getting location…'
+                     : locationStatus === 'saved'
+                       ? 'Location saved'
+                       : 'Use my location'}
+                 </button>
+                 <small className="field-note">{locationMessage}</small>
+               </div>
+               <label className="field field-full">
+                 <span>Short description (optional)</span>
                 <textarea
                   name="description"
                   value={form.description}

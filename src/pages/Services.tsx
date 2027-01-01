@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ArrowRight, CheckCircle2, MapPin, Phone, RefreshCw, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ArrowRight, CheckCircle2, LocateFixed, MapPin, Phone, RefreshCw, Wrench } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { MapContainer, Marker, Popup, TileLayer } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
+delete (L.Icon.Default.prototype as { _getIconUrl?: unknown })._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
+});
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import {
@@ -50,6 +63,63 @@ export function Services() {
   const [created, setCreated] = useState<{ request: ServiceRequest; token: string } | null>(null);
   const [customerRequests, setCustomerRequests] = useState<ServiceRequest[]>([]);
   const [requestsVersion, setRequestsVersion] = useState(0);
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'saved' | 'error'>('idle');
+  const [locationMessage, setLocationMessage] = useState(
+    'Allow location access to sort providers by distance.',
+  );
+
+  function requestLocation() {
+    if (!('geolocation' in navigator)) {
+      setLocationStatus('error');
+      setLocationMessage('This browser cannot get your location.');
+      return;
+    }
+    setLocationStatus('loading');
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setUserLocation({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        });
+        setLocationStatus('saved');
+        setLocationMessage('Location on. Providers are sorted by distance.');
+      },
+      () => {
+        setLocationStatus('error');
+        setLocationMessage('Location was not allowed. You can still browse providers.');
+      },
+      { enableHighAccuracy: true, timeout: 15000 },
+    );
+  }
+
+  function distanceKm(
+    from: { latitude: number; longitude: number },
+    to: { latitude: number | null; longitude: number | null },
+  ) {
+    if (to.latitude === null || to.longitude === null) return null;
+    const radius = 6371;
+    const lat1 = (from.latitude * Math.PI) / 180;
+    const lat2 = (to.latitude * Math.PI) / 180;
+    const deltaLat = ((to.latitude - from.latitude) * Math.PI) / 180;
+    const deltaLng = ((to.longitude - from.longitude) * Math.PI) / 180;
+    const a =
+      Math.sin(deltaLat / 2) * Math.sin(deltaLat / 2) +
+      Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) * Math.sin(deltaLng / 2);
+    return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  const sortedProviders = useMemo(() => {
+    if (!userLocation) return providers;
+    return [...providers].sort((a, b) => {
+      const da = distanceKm(userLocation, a);
+      const db = distanceKm(userLocation, b);
+      if (da === null && db === null) return 0;
+      if (da === null) return 1;
+      if (db === null) return -1;
+      return da - db;
+    });
+  }, [providers, userLocation]);
 
   useEffect(() => {
     if (user?.role !== 'customer') return;
@@ -282,8 +352,25 @@ export function Services() {
                   </p>
                 </div>
               ) : (
+                <>
+                  <div className="location-toolbar">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={locationStatus === 'loading'}
+                    onClick={requestLocation}
+                  >
+                    <LocateFixed size={15} aria-hidden="true" />{' '}
+                    {locationStatus === 'loading'
+                      ? 'Getting location…'
+                      : locationStatus === 'saved'
+                        ? 'Location on'
+                        : 'Use my location'}
+                  </button>
+                  <small className="field-note">{locationMessage}</small>
+                </div>
                 <div className="provider-grid">
-                  {providers.map((provider) => (
+                  {sortedProviders.map((provider) => (
                     <article className="provider-card" key={provider.id}>
                       <div className="provider-card-head">
                         <div>
@@ -291,6 +378,13 @@ export function Services() {
                           <span>
                             <MapPin size={13} aria-hidden="true" /> {provider.area}, {city.name}
                           </span>
+                          {userLocation &&
+                            provider.latitude !== null &&
+                            provider.longitude !== null && (
+                              <small className="distance-note">
+                                {distanceKm(userLocation, provider)?.toFixed(1)} km away
+                              </small>
+                            )}
                         </div>
                         <span className="status-pill status-done">Open</span>
                       </div>
@@ -302,6 +396,62 @@ export function Services() {
                     </article>
                   ))}
                 </div>
+                {sortedProviders.some(
+                  (provider) => provider.latitude !== null && provider.longitude !== null,
+                ) && (
+                  <div className="provider-map">
+                    <MapContainer
+                      center={
+                        userLocation
+                          ? [userLocation.latitude, userLocation.longitude]
+                          : [
+                              sortedProviders.find((provider) => provider.latitude !== null)?.latitude ?? 6.5244,
+                              sortedProviders.find((provider) => provider.longitude !== null)?.longitude ?? 3.3792,
+                            ]
+                      }
+                      zoom={12}
+                      style={{ height: '320px', width: '100%' }}
+                    >
+                      <TileLayer
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      />
+                      {sortedProviders
+                        .filter(
+                          (provider) =>
+                            provider.latitude !== null && provider.longitude !== null,
+                        )
+                        .map((provider) => (
+                          <Marker
+                            key={provider.id}
+                            position={[provider.latitude as number, provider.longitude as number]}
+                          >
+                            <Popup>
+                              <strong>{provider.businessName}</strong>
+                              <br />
+                              {provider.area}, {city.name}
+                              {userLocation &&
+                                provider.latitude !== null &&
+                                provider.longitude !== null && (
+                                  <>
+                                    <br />
+                                    {distanceKm(userLocation, provider)?.toFixed(1)} km away
+                                  </>
+                                )}
+                              <br />
+                              <a href={`tel:${provider.phone}`}>{provider.phone}</a>
+                            </Popup>
+                          </Marker>
+                        ))}
+                      {userLocation && (
+                        <Marker position={[userLocation.latitude, userLocation.longitude]}>
+                          <Popup>You are here</Popup>
+                        </Marker>
+                      )}
+                    </MapContainer>
+                  </div>
+                )}
+                </>
               )}
             </section>
           )}

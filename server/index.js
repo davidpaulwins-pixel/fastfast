@@ -174,6 +174,8 @@ db.exec(`
     city_id TEXT NOT NULL,
     area TEXT NOT NULL,
     address TEXT,
+    latitude REAL,
+    longitude REAL,
     description TEXT,
     created_at TEXT NOT NULL
   );
@@ -447,6 +449,13 @@ const ledgerColumns = db.prepare('PRAGMA table_info(ledger_entries)').all();
 if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
   db.exec('ALTER TABLE ledger_entries ADD COLUMN otp_required INTEGER NOT NULL DEFAULT 0;');
 }
+const providerColumns = db.prepare('PRAGMA table_info(provider_profiles)').all();
+if (!providerColumns.some((column) => column.name === 'latitude')) {
+  db.exec('ALTER TABLE provider_profiles ADD COLUMN latitude REAL;');
+}
+if (!providerColumns.some((column) => column.name === 'longitude')) {
+  db.exec('ALTER TABLE provider_profiles ADD COLUMN longitude REAL;');
+}
 
 /* Existing databases need the customer, provider and agent roles allowed in the users table. */
 const usersTableSql =
@@ -676,6 +685,13 @@ function cleanPassword(value) {
     throw new HttpError(400, 'Password must be at least 8 characters.');
   }
   return password;
+}
+
+function cleanCoordinate(value, field) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw new HttpError(400, `${field} is not valid.`);
+  return number;
 }
 
 function cleanBankDetails(body) {
@@ -1970,6 +1986,8 @@ app.post(
     const phone = cleanNigerianPhone(body.phone);
     const password = cleanPassword(body.password);
     const cityId = CITY_MAP[body.cityId] ? body.cityId : 'lagos';
+    const latitude = cleanCoordinate(body.latitude, 'Latitude');
+    const longitude = cleanCoordinate(body.longitude, 'Longitude');
     const bank = cleanBankDetails(body);
     const passwordHash = await bcrypt.hash(password, 10);
     const stamp = now();
@@ -2090,6 +2108,8 @@ app.post(
     const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
     const address =
       cleanText(body.address, { field: 'Address', min: 2, max: 200, optional: true }) || '';
+    const latitude = cleanCoordinate(body.latitude, 'Latitude');
+    const longitude = cleanCoordinate(body.longitude, 'Longitude');
     const description =
       cleanText(body.description, { field: 'Description', min: 1, max: 500, optional: true }) || '';
     const passwordHash = await bcrypt.hash(password, 10);
@@ -2106,9 +2126,9 @@ app.post(
       userId = Number(result.lastInsertRowid);
       db.prepare(
         `INSERT INTO provider_profiles
-          (user_id, service_type, business_name, city_id, area, address, description, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(userId, serviceType, businessName, body.cityId, area, address, description, stamp);
+          (user_id, service_type, business_name, city_id, area, address, latitude, longitude, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, serviceType, businessName, body.cityId, area, address, latitude, longitude, description, stamp);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -2176,7 +2196,7 @@ app.get('/api/service-providers', (req, res) => {
   const rows = db
     .prepare(
       `SELECT u.full_name, u.phone, pp.user_id, pp.service_type, pp.business_name,
-              pp.city_id, pp.area, pp.address, pp.description, pp.created_at
+              pp.city_id, pp.area, pp.address, pp.latitude, pp.longitude, pp.description, pp.created_at
        FROM provider_profiles pp JOIN users u ON u.id = pp.user_id
        WHERE u.role = 'provider' AND u.status = 'active'
          AND pp.service_type = ? AND pp.city_id = ?
@@ -2192,6 +2212,8 @@ app.get('/api/service-providers', (req, res) => {
       cityId: row.city_id,
       area: row.area,
       address: row.address,
+      latitude: row.latitude,
+      longitude: row.longitude,
       description: row.description,
       phone: row.phone,
       createdAt: row.created_at,
