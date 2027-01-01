@@ -281,6 +281,27 @@ export function Home() {
       </section>
 
       <section className="section container">
+        <div className="real-estate-cta">
+          <div>
+            <span className="eyebrow">Real estate</span>
+            <h2>Houses and land for sale.</h2>
+            <p>
+              Browse homes and land from agents. Are you an agent? Advertise each house or land for
+              ₦150,000, plus 1% when it sells.
+            </p>
+          </div>
+          <div className="real-estate-cta-actions">
+            <Link to="/real-estate" className="btn btn-primary">
+              See property
+            </Link>
+            <Link to="/register/agent" className="btn btn-ghost">
+              I am an agent
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="section container">
         <div className="section-head">
           <div>
             <span className="eyebrow">Trending in {city.name}</span>

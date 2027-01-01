@@ -9,7 +9,9 @@ import type {
   Speed,
 } from '../types';
 
-export type Role = 'vendor' | 'rider' | 'admin' | 'customer' | 'provider';
+export type Role = 'vendor' | 'rider' | 'admin' | 'customer' | 'provider' | 'agent';
+export type PropertyType = 'house' | 'land';
+export type PropertyStatus = 'pending_payment' | 'pending_review' | 'active' | 'rejected' | 'sold';
 export type ProviderType = 'barber' | 'hair_salon' | 'nail_salon' | 'car_wash' | 'mechanic';
 export type ServiceType = ProviderType | 'groceries';
 export type AccountStatus = 'active' | 'pending' | 'suspended';
@@ -38,6 +40,8 @@ export interface AuthUser {
   storeName?: string;
   cityId?: string;
   serviceType?: ProviderType;
+  agencyName?: string;
+  about?: string;
   businessName?: string;
   area?: string;
   address?: string;
@@ -273,6 +277,83 @@ export interface AdminRider {
   createdAt: string;
 }
 
+export interface PropertyAgent {
+  name: string;
+  agencyName: string | null;
+  phone: string;
+  email: string;
+  area?: string | null;
+}
+
+export interface PropertyListing {
+  id: string;
+  title: string;
+  propertyType: PropertyType;
+  cityId: string;
+  cityName: string;
+  area: string;
+  location: string;
+  size: string;
+  price: number;
+  description: string;
+  imageUrl: string | null;
+  status: PropertyStatus;
+  createdAt: string;
+  publishedAt: string | null;
+  soldAt: string | null;
+  agent: PropertyAgent | null;
+  proofNote?: string;
+  feeAmount?: number;
+  feeStatus?: 'unpaid' | 'paid';
+  paidAt?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
+  updatedAt?: string;
+  salePrice?: number | null;
+  successFee?: number | null;
+  successFeeStatus?: 'none' | 'due' | 'paid';
+}
+
+export interface AgentPropertiesResponse {
+  profile: {
+    agencyName: string;
+    cityId: string;
+    cityName: string;
+    area: string;
+    address: string | null;
+    about: string | null;
+  };
+  properties: PropertyListing[];
+  feeAmount: number;
+  successFeeRate: number;
+}
+
+export interface RegisterAgentPayload {
+  agencyName: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  cityId: string;
+  area: string;
+  address?: string;
+  about?: string;
+}
+
+export interface CreatePropertyPayload {
+  title: string;
+  propertyType: PropertyType;
+  cityId: string;
+  area: string;
+  location: string;
+  size: string;
+  price: number;
+  description: string;
+  imageUrl?: string;
+  proofNote: string;
+  proofConfirmed: boolean;
+}
+
 export interface AdminOverview {
   stats: {
     orders: number;
@@ -286,6 +367,7 @@ export interface AdminOverview {
   ledgerSummary: LedgerSummary;
   pendingVendors: PendingVendor[];
   riders: AdminRider[];
+  properties: PropertyListing[];
   recentOrders: AdminOrderRow[];
   ledger: AdminLedgerEntry[];
   paystackConfigured: boolean;
@@ -539,6 +621,30 @@ export const registerCustomer = (payload: RegisterCustomerPayload) =>
   api<{ user: AuthUser }>('/auth/register/customer', { method: 'POST', body: payload });
 export const registerProvider = (payload: RegisterProviderPayload) =>
   api<{ user: AuthUser }>('/auth/register/provider', { method: 'POST', body: payload });
+export const registerAgent = (payload: RegisterAgentPayload) =>
+  api<{ user: AuthUser }>('/auth/register/agent', { method: 'POST', body: payload });
+export const getProperties = (filters: { type?: string; cityId?: string; q?: string } = {}) => {
+  const params = new URLSearchParams();
+  if (filters.type) params.set('type', filters.type);
+  if (filters.cityId) params.set('cityId', filters.cityId);
+  if (filters.q) params.set('q', filters.q);
+  const query = params.toString();
+  return api<{ properties: PropertyListing[] }>(`/properties${query ? `?${query}` : ''}`);
+};
+export const getProperty = (propertyId: string) =>
+  api<{ property: PropertyListing }>(`/properties/${encodeURIComponent(propertyId)}`);
+export const getAgentProperties = () => api<AgentPropertiesResponse>('/agent/properties');
+export const createProperty = (payload: CreatePropertyPayload) =>
+  api<{ property: PropertyListing }>('/agent/properties', { method: 'POST', body: payload });
+export const payPropertyFee = (propertyId: string) =>
+  api<{ authorizationUrl: string }>(`/agent/properties/${encodeURIComponent(propertyId)}/pay-fee`, {
+    method: 'POST',
+  });
+export const markPropertySold = (propertyId: string, salePrice?: number) =>
+  api<{ property: PropertyListing }>(`/agent/properties/${encodeURIComponent(propertyId)}/sold`, {
+    method: 'POST',
+    body: salePrice === undefined ? {} : { salePrice },
+  });
 export const getServiceProviders = (type: ProviderType, cityId: string) =>
   api<{ providers: ServiceProvider[] }>(
     `/service-providers?type=${encodeURIComponent(type)}&cityId=${encodeURIComponent(cityId)}`,
@@ -631,3 +737,21 @@ export const finalizePayout = (entryId: number, otp: string) =>
   api<PayoutResult>('/admin/payouts/finalize', { method: 'POST', body: { entryId, otp } });
 export const resendPayoutOtp = (entryId: number) =>
   api<PayoutResendResult>('/admin/payouts/resend-otp', { method: 'POST', body: { entryId } });
+export const confirmPropertyFee = (propertyId: string) =>
+  api<{ property: PropertyListing }>(`/admin/properties/${encodeURIComponent(propertyId)}/confirm-fee`, {
+    method: 'POST',
+  });
+export const approveProperty = (propertyId: string) =>
+  api<{ property: PropertyListing }>(`/admin/properties/${encodeURIComponent(propertyId)}/approve`, {
+    method: 'POST',
+  });
+export const rejectProperty = (propertyId: string, note?: string) =>
+  api<{ property: PropertyListing }>(`/admin/properties/${encodeURIComponent(propertyId)}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+export const markPropertySuccessFeePaid = (propertyId: string) =>
+  api<{ property: PropertyListing }>(
+    `/admin/properties/${encodeURIComponent(propertyId)}/success-fee-paid`,
+    { method: 'POST' },
+  );

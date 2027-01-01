@@ -48,6 +48,9 @@ const SHIPMENT_SIZES = {
 
 const PROVIDER_TYPES = ['barber', 'hair_salon', 'nail_salon', 'car_wash', 'mechanic'];
 const ALL_SERVICE_TYPES = [...PROVIDER_TYPES, 'groceries'];
+const PROPERTY_FEE = 150000;
+const PROPERTY_SUCCESS_RATE = 0.01;
+const PROOF_CONTACTS = '07048114243, 08146213519 or davipaulwins@gmail.com';
 
 const SESSION_COOKIE = 'fastfast_session';
 const SESSION_DAYS = 30;
@@ -72,7 +75,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider')),
+    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent')),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
     created_at TEXT NOT NULL
   );
@@ -210,9 +213,50 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(fulfillment_status);
   CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(party_user_id);
   CREATE INDEX IF NOT EXISTS idx_ledger_status ON ledger_entries(status);
+  CREATE TABLE IF NOT EXISTS agent_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    agency_name TEXT NOT NULL,
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    address TEXT,
+    about TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS property_listings (
+    id TEXT PRIMARY KEY,
+    agent_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    property_type TEXT NOT NULL CHECK (property_type IN ('house', 'land')),
+    city_id TEXT NOT NULL,
+    area TEXT NOT NULL,
+    location TEXT NOT NULL,
+    size TEXT NOT NULL,
+    price INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    image_url TEXT,
+    proof_note TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_payment' CHECK (status IN ('pending_payment', 'pending_review', 'active', 'rejected', 'sold')),
+    fee_amount INTEGER NOT NULL DEFAULT 150000,
+    fee_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (fee_status IN ('unpaid', 'paid')),
+    paystack_reference TEXT UNIQUE,
+    paid_at TEXT,
+    reviewed_at TEXT,
+    review_note TEXT,
+    published_at TEXT,
+    sold_at TEXT,
+    sale_price INTEGER,
+    success_fee INTEGER,
+    success_fee_status TEXT NOT NULL DEFAULT 'none' CHECK (success_fee_status IN ('none', 'due', 'paid')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_service_requests_lookup ON service_requests(service_type, city_id, status);
   CREATE INDEX IF NOT EXISTS idx_service_requests_customer ON service_requests(customer_user_id);
   CREATE INDEX IF NOT EXISTS idx_service_requests_provider ON service_requests(provider_user_id);
+  CREATE INDEX IF NOT EXISTS idx_property_listings_status ON property_listings(status);
+  CREATE INDEX IF NOT EXISTS idx_property_listings_agent ON property_listings(agent_user_id);
 `);
 
 /* Existing databases need the OTP flag column added once. */
@@ -221,10 +265,10 @@ if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
   db.exec('ALTER TABLE ledger_entries ADD COLUMN otp_required INTEGER NOT NULL DEFAULT 0;');
 }
 
-/* Existing databases need the customer and provider roles allowed in the users table. */
+/* Existing databases need the customer, provider and agent roles allowed in the users table. */
 const usersTableSql =
   db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql || '';
-if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'")) {
+if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'") || !usersTableSql.includes("'agent'")) {
   db.exec('PRAGMA foreign_keys = OFF;');
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -235,7 +279,7 @@ if (!usersTableSql.includes("'customer'") || !usersTableSql.includes("'provider'
         password_hash TEXT NOT NULL,
         full_name TEXT NOT NULL,
         phone TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider')),
+        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer', 'provider', 'agent')),
         status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
         created_at TEXT NOT NULL
       );
@@ -580,6 +624,18 @@ function userProfile(row) {
         area: profile.area,
         address: profile.address,
         description: profile.description,
+      });
+    }
+  }
+  if (row.role === 'agent') {
+    const profile = db.prepare('SELECT * FROM agent_profiles WHERE user_id = ?').get(row.id);
+    if (profile) {
+      Object.assign(base, {
+        agencyName: profile.agency_name,
+        cityId: profile.city_id,
+        area: profile.area,
+        address: profile.address,
+        about: profile.about,
       });
     }
   }
@@ -1109,6 +1165,127 @@ function serviceRequestView(row) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Real estate                                                                 */
+/* -------------------------------------------------------------------------- */
+
+function newPropertyId() {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const stamp = Date.now().toString(36).toUpperCase().slice(-5);
+    const id = `PR-${stamp}${crypto.randomInt(10, 100)}`;
+    if (!db.prepare('SELECT 1 FROM property_listings WHERE id = ?').get(id)) return id;
+  }
+  return `PR-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+}
+
+function getPropertyRow(id) {
+  return db.prepare('SELECT * FROM property_listings WHERE id = ?').get(id);
+}
+
+function markPropertyFeePaid(propertyId, reference) {
+  const row = getPropertyRow(propertyId);
+  if (!row) return null;
+  if (row.fee_status === 'paid') return row;
+  const nextStatus = row.status === 'pending_payment' ? 'pending_review' : row.status;
+  const stamp = now();
+  db.prepare(
+    `UPDATE property_listings
+     SET fee_status = 'paid', paid_at = ?, paystack_reference = COALESCE(?, paystack_reference),
+         status = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(stamp, reference || null, nextStatus, stamp, propertyId);
+  return getPropertyRow(propertyId);
+}
+
+function propertyPublicView(row) {
+  const agent = db
+    .prepare(
+      `SELECT u.full_name, u.phone, u.email, ap.agency_name, ap.area AS agency_area
+       FROM users u LEFT JOIN agent_profiles ap ON ap.user_id = u.id
+       WHERE u.id = ?`,
+    )
+    .get(row.agent_user_id);
+  return {
+    id: row.id,
+    title: row.title,
+    propertyType: row.property_type,
+    cityId: row.city_id,
+    cityName: CITY_MAP[row.city_id]?.name || row.city_id,
+    area: row.area,
+    location: row.location,
+    size: row.size,
+    price: row.price,
+    description: row.description,
+    imageUrl: row.image_url || null,
+    status: row.status,
+    createdAt: row.created_at,
+    publishedAt: row.published_at,
+    soldAt: row.sold_at,
+    agent: agent
+      ? {
+          name: agent.full_name,
+          agencyName: agent.agency_name,
+          phone: agent.phone,
+          email: agent.email,
+          area: agent.agency_area,
+        }
+      : null,
+  };
+}
+
+function propertyAgentView(row) {
+  return {
+    ...propertyPublicView(row),
+    proofNote: row.proof_note,
+    feeAmount: row.fee_amount,
+    feeStatus: row.fee_status,
+    paidAt: row.paid_at,
+    reviewedAt: row.reviewed_at,
+    reviewNote: row.review_note,
+    updatedAt: row.updated_at,
+    salePrice: row.sale_price,
+    successFee: row.success_fee,
+    successFeeStatus: row.success_fee_status,
+  };
+}
+
+function propertyAdminView(row) {
+  return {
+    ...propertyAgentView(row),
+  };
+}
+
+function buildPropertyListing(body) {
+  const title = cleanText(body.title, { field: 'Title', min: 3, max: 120 });
+  const propertyType = String(body.propertyType ?? '');
+  if (!['house', 'land'].includes(propertyType)) {
+    throw new HttpError(400, 'Choose house or land.');
+  }
+  const city = CITY_MAP[body.cityId];
+  if (!city) throw new HttpError(400, 'Choose a city.');
+  const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+  const location = cleanText(body.location, { field: 'Location', min: 3, max: 250 });
+  const size = cleanText(body.size, { field: 'Size', min: 1, max: 100 });
+  const rawPrice = Number(body.price);
+  if (!Number.isFinite(rawPrice) || rawPrice < 50000 || rawPrice > 1000000000000) {
+    throw new HttpError(400, 'Enter a valid price in naira.');
+  }
+  const price = Math.round(rawPrice);
+  const description = cleanText(body.description, { field: 'Description', min: 10, max: 2000 });
+  const proofNote = cleanText(body.proofNote, { field: 'Proof note', min: 3, max: 500 });
+  const imageUrl = cleanText(body.imageUrl, { field: 'Photo link', min: 5, max: 500, optional: true }) || null;
+  if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
+    throw new HttpError(400, 'Photo link must start with http:// or https://.');
+  }
+  if (!body.proofConfirmed) {
+    throw new HttpError(
+      400,
+      'Confirm that you sent your proof of ownership and proof of business to FASTFAST.',
+    );
+  }
+  return { title, propertyType, city, area, location, size, price, description, proofNote, imageUrl };
+}
+
+/* -------------------------------------------------------------------------- */
 /* Payment state changes                                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -1249,6 +1426,20 @@ app.post(
             (!data.currency || data.currency === 'NGN')
           ) {
             markOrderPaid(order.id, data.reference);
+          }
+        }
+        const property = db
+          .prepare('SELECT * FROM property_listings WHERE paystack_reference = ?')
+          .get(data.reference);
+        if (property && property.fee_status !== 'paid') {
+          const expectedKobo = Math.round(property.fee_amount * 100);
+          if (
+            data.status === 'success' &&
+            data.reference === property.paystack_reference &&
+            Number(data.amount) >= expectedKobo &&
+            (!data.currency || data.currency === 'NGN')
+          ) {
+            markPropertyFeePaid(property.id, data.reference);
           }
         }
       }
@@ -1590,6 +1781,52 @@ app.post(
   }),
 );
 
+app.post(
+  '/api/auth/register/agent',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const agencyName = cleanText(body.agencyName, { field: 'Agency name', min: 2, max: 120 });
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    if (!CITY_MAP[body.cityId]) throw new HttpError(400, 'Choose your city.');
+    const area = cleanText(body.area, { field: 'Area', min: 2, max: 100 });
+    const address =
+      cleanText(body.address, { field: 'Address', min: 2, max: 200, optional: true }) || '';
+    const about =
+      cleanText(body.about, { field: 'About', min: 1, max: 500, optional: true }) || '';
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+
+    let userId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(email, passwordHash, fullName, phone, 'agent', 'active', stamp);
+      userId = Number(result.lastInsertRowid);
+      db.prepare(
+        `INSERT INTO agent_profiles (user_id, agency_name, city_id, area, address, about, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(userId, agencyName, body.cityId, area, address, about, stamp);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    createSession(req, res, userId);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
 app.get('/api/service-providers', (req, res) => {
   const type = String(req.query.type ?? '');
   const cityId = String(req.query.cityId ?? '');
@@ -1904,6 +2141,32 @@ app.get('/api/payments/paystack/callback', async (req, res) => {
   } catch (error) {
     console.error('[paystack callback]', error.message);
     return res.redirect(302, redirectToOrder(false));
+  }
+});
+
+app.get('/api/payments/paystack/property-callback', async (req, res) => {
+  const reference = String(req.query.reference || req.query.trxref || '');
+  const property = reference
+    ? db.prepare('SELECT * FROM property_listings WHERE paystack_reference = ?').get(reference)
+    : null;
+  const base = publicBaseUrl(req);
+  const redirectToAgent = (paid) => `${base}/agent?fee=${paid ? 1 : 0}`;
+  if (!property || !reference || !paystackConfigured()) {
+    return res.redirect(302, redirectToAgent(false));
+  }
+  try {
+    const transaction = await verifyTransaction(reference);
+    const expectedKobo = Math.round(property.fee_amount * 100);
+    const ok =
+      transaction?.status === 'success' &&
+      transaction?.reference === reference &&
+      Number(transaction?.amount) >= expectedKobo &&
+      (!transaction?.currency || transaction.currency === 'NGN');
+    if (ok) markPropertyFeePaid(property.id, reference);
+    return res.redirect(302, redirectToAgent(ok));
+  } catch (error) {
+    console.error('[property paystack callback]', error.message);
+    return res.redirect(302, redirectToAgent(false));
   }
 });
 
@@ -2365,6 +2628,171 @@ app.post(
   }),
 );
 
+/* ------------------------------ Real estate API ----------------------------- */
+
+app.get('/api/properties', (req, res) => {
+  const clauses = ["status = 'active'"];
+  const params = [];
+  const type = String(req.query.type ?? '');
+  if (['house', 'land'].includes(type)) {
+    clauses.push('property_type = ?');
+    params.push(type);
+  }
+  const cityId = String(req.query.cityId ?? '');
+  if (CITY_MAP[cityId]) {
+    clauses.push('city_id = ?');
+    params.push(cityId);
+  }
+  const q = String(req.query.q ?? '').trim();
+  if (q) {
+    clauses.push('(title LIKE ? OR area LIKE ? OR location LIKE ? OR description LIKE ?)');
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+  const rows = db
+    .prepare(
+      `SELECT * FROM property_listings WHERE ${clauses.join(' AND ')}
+       ORDER BY COALESCE(published_at, created_at) DESC LIMIT 100`,
+    )
+    .all(...params);
+  res.json({ properties: rows.map(propertyPublicView) });
+});
+
+app.get('/api/properties/:id', (req, res) => {
+  const row = getPropertyRow(req.params.id);
+  if (!row || row.status !== 'active') {
+    throw new HttpError(404, 'Property not found or no longer listed.');
+  }
+  res.json({ property: propertyPublicView(row) });
+});
+
+app.get(
+  '/api/agent/properties',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const profile = db.prepare('SELECT * FROM agent_profiles WHERE user_id = ?').get(req.user.id);
+    if (!profile) throw new HttpError(404, 'Agent profile not found.');
+    const rows = db
+      .prepare('SELECT * FROM property_listings WHERE agent_user_id = ? ORDER BY created_at DESC')
+      .all(req.user.id);
+    res.json({
+      profile: {
+        agencyName: profile.agency_name,
+        cityId: profile.city_id,
+        cityName: CITY_MAP[profile.city_id]?.name || profile.city_id,
+        area: profile.area,
+        address: profile.address,
+        about: profile.about,
+      },
+      properties: rows.map(propertyAgentView),
+      feeAmount: PROPERTY_FEE,
+      successFeeRate: PROPERTY_SUCCESS_RATE,
+    });
+  }),
+);
+
+app.post(
+  '/api/agent/properties',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const draft = buildPropertyListing(req.body || {});
+    const id = newPropertyId();
+    const stamp = now();
+    db.prepare(
+      `INSERT INTO property_listings
+        (id, agent_user_id, title, property_type, city_id, area, location, size, price,
+         description, image_url, proof_note, status, fee_amount, fee_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?, 'unpaid', ?, ?)`,
+    ).run(
+      id,
+      req.user.id,
+      draft.title,
+      draft.propertyType,
+      draft.city.id,
+      draft.area,
+      draft.location,
+      draft.size,
+      draft.price,
+      draft.description,
+      draft.imageUrl,
+      draft.proofNote,
+      PROPERTY_FEE,
+      stamp,
+      stamp,
+    );
+    res.status(201).json({ property: propertyAgentView(getPropertyRow(id)) });
+  }),
+);
+
+app.post(
+  '/api/agent/properties/:id/pay-fee',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row || row.agent_user_id !== req.user.id) throw new HttpError(404, 'Property not found.');
+    if (row.fee_status === 'paid') {
+      throw new HttpError(409, 'The service fee for this listing is already paid.');
+    }
+    if (!['pending_payment', 'pending_review'].includes(row.status)) {
+      throw new HttpError(409, 'This listing cannot take a fee payment now.');
+    }
+    if (!paystackConfigured()) {
+      throw new HttpError(
+        503,
+        `Paystack is not connected. Transfer ₦150,000 to FASTFAST ${PLATFORM_PAYOUT.provider} · ${PLATFORM_PAYOUT.accountNumber}, then send your payment proof and business proof to ${PROOF_CONTACTS}. Admin will confirm your payment.`,
+      );
+    }
+    const reference = `ffprop_${row.id.toLowerCase()}_${crypto.randomBytes(6).toString('hex')}`;
+    const callbackUrl = `${publicBaseUrl(req)}/api/payments/paystack/property-callback`;
+    try {
+      const transaction = await initializeTransaction({
+        email: req.user.email,
+        amountKobo: row.fee_amount * 100,
+        reference,
+        callbackUrl,
+        metadata: { property_id: row.id },
+      });
+      db.prepare('UPDATE property_listings SET paystack_reference = ?, updated_at = ? WHERE id = ?').run(
+        reference,
+        now(),
+        row.id,
+      );
+      res.json({ authorizationUrl: transaction.authorization_url });
+    } catch (error) {
+      throw new HttpError(502, error.message || 'Could not start Paystack payment. Please try again.');
+    }
+  }),
+);
+
+app.post(
+  '/api/agent/properties/:id/sold',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row || row.agent_user_id !== req.user.id) throw new HttpError(404, 'Property not found.');
+    if (row.status !== 'active') throw new HttpError(409, 'Only a live listing can be marked as sold.');
+    const rawSalePrice =
+      req.body?.salePrice !== undefined &&
+      req.body?.salePrice !== null &&
+      String(req.body.salePrice).trim() !== ''
+        ? Number(req.body.salePrice)
+        : row.price;
+    if (!Number.isFinite(rawSalePrice) || rawSalePrice <= 0 || rawSalePrice > 1000000000000) {
+      throw new HttpError(400, 'Enter a valid sale price in naira.');
+    }
+    const salePrice = Math.round(rawSalePrice);
+    const successFee = Math.round(salePrice * PROPERTY_SUCCESS_RATE);
+    const stamp = now();
+    db.prepare(
+      `UPDATE property_listings
+       SET status = 'sold', sold_at = ?, sale_price = ?, success_fee = ?, success_fee_status = 'due',
+           updated_at = ?
+       WHERE id = ?`,
+    ).run(stamp, salePrice, successFee, stamp, row.id);
+    res.json({ property: propertyAgentView(getPropertyRow(row.id)) });
+  }),
+);
+
 /* ------------------------------- Admin API --------------------------------- */
 
 const adminOnly = requireRole('admin');
@@ -2481,6 +2909,10 @@ app.get(
         bikeNumber: row.bike_number,
         createdAt: row.created_at,
       }));
+    const properties = db
+      .prepare('SELECT * FROM property_listings ORDER BY created_at DESC LIMIT 200')
+      .all()
+      .map(propertyAdminView);
     res.json({
       stats: {
         orders: orderRows.length,
@@ -2505,6 +2937,7 @@ app.get(
       },
       pendingVendors: pendingVendors(),
       riders,
+      properties,
       recentOrders,
       ledger: adminLedgerEntries(),
       paystackConfigured: paystackConfigured(),
@@ -2543,6 +2976,75 @@ app.post(
       throw error;
     }
     res.json({ ok: true });
+  }),
+);
+
+app.post(
+  '/api/admin/properties/:id/confirm-fee',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Property listing not found.');
+    const updated = row.fee_status === 'paid' ? row : markPropertyFeePaid(row.id, null);
+    res.json({ property: propertyAdminView(updated) });
+  }),
+);
+
+app.post(
+  '/api/admin/properties/:id/approve',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Property listing not found.');
+    if (row.fee_status !== 'paid') {
+      throw new HttpError(409, 'Confirm the ₦150,000 service fee before you publish this listing.');
+    }
+    if (row.status === 'sold') throw new HttpError(409, 'This property is already sold.');
+    const stamp = now();
+    db.prepare(
+      `UPDATE property_listings
+       SET status = 'active', reviewed_at = ?, published_at = COALESCE(published_at, ?),
+           review_note = NULL, updated_at = ?
+       WHERE id = ?`,
+    ).run(stamp, stamp, stamp, row.id);
+    res.json({ property: propertyAdminView(getPropertyRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/admin/properties/:id/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Property listing not found.');
+    if (row.status === 'sold') throw new HttpError(409, 'This property is already sold.');
+    const reason =
+      cleanText(req.body?.note, { field: 'Reason', min: 1, max: 500, optional: true }) ||
+      'Rejected by FASTFAST. Send better proof to ' + PROOF_CONTACTS + '.';
+    const stamp = now();
+    db.prepare(
+      `UPDATE property_listings
+       SET status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(stamp, reason, stamp, row.id);
+    res.json({ property: propertyAdminView(getPropertyRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/admin/properties/:id/success-fee-paid',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row) throw new HttpError(404, 'Property listing not found.');
+    if (row.status !== 'sold' || row.success_fee_status !== 'due') {
+      throw new HttpError(409, 'This listing has no success fee waiting for payment.');
+    }
+    const stamp = now();
+    db.prepare(
+      `UPDATE property_listings SET success_fee_status = 'paid', updated_at = ? WHERE id = ?`,
+    ).run(stamp, row.id);
+    res.json({ property: propertyAdminView(getPropertyRow(row.id)) });
   }),
 );
 

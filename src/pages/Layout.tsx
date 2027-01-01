@@ -44,7 +44,9 @@ export function Layout() {
           ? 'Account'
           : user.role === 'provider'
             ? 'Provider'
-            : 'Admin'
+            : user.role === 'agent'
+              ? 'Agent'
+              : 'Admin'
     : 'Log in';
   const accountTo = user ? dashboardPath(user.role) : '/login';
 
@@ -98,6 +100,9 @@ export function Layout() {
             </NavLink>
             <NavLink to="/services" className={navClass}>
               Services
+            </NavLink>
+            <NavLink to="/real-estate" className={navClass}>
+              Property
             </NavLink>
             <NavLink to="/send" className={navClass}>
               Send a package
@@ -183,6 +188,8 @@ export function Layout() {
             <h4>Services</h4>
             <Link to="/services">Book a service</Link>
             <Link to="/services?type=groceries">Send a rider for groceries</Link>
+            <Link to="/real-estate">Houses and land for sale</Link>
+            <Link to="/register/agent">Advertise property</Link>
             <Link to="/send">Send a package</Link>
             <Link to="/partner">Partner pay</Link>
             <Link to="/orders">My orders</Link>

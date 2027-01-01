@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Bike, BriefcaseBusiness, LockKeyhole, LogIn, ShieldCheck, Store, UserRound } from 'lucide-react';
+import { ArrowRight, Bike, BriefcaseBusiness, Building2, LockKeyhole, LogIn, ShieldCheck, Store, UserRound } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 
@@ -104,12 +104,13 @@ export function Login() {
             <Link to="/register/vendor">Create a vendor account</Link>
             <Link to="/register/rider">Create a rider account</Link>
             <Link to="/register/provider">Create a service provider account</Link>
+            <Link to="/register/agent">Create a real estate agent account</Link>
           </div>
         </section>
 
         <aside className="auth-side">
           <span className="eyebrow">One account for everyone</span>
-          <h2>Shop, sell, ride or serve with FASTFAST.</h2>
+          <h2>Shop, sell, ride, serve or list property with FASTFAST.</h2>
           <div className="auth-role-list">
             <div className="auth-role">
               <span className="auth-role-icon auth-role-icon-orange">
@@ -145,6 +146,15 @@ export function Login() {
               <div>
                 <strong>Service providers</strong>
                 <p>Barbers, hair salons, nail salons, car wash and mechanics accept requests.</p>
+              </div>
+            </div>
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-dark">
+                <Building2 size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Real estate agents</strong>
+                <p>Advertise houses and land. Pay ₦150,000 per listing and 1% when it sells.</p>
               </div>
             </div>
             <div className="auth-role">

@@ -14,6 +14,10 @@ import { RegisterVendor } from './pages/RegisterVendor';
 import { RegisterRider } from './pages/RegisterRider';
 import { RegisterCustomer } from './pages/RegisterCustomer';
 import { RegisterProvider } from './pages/RegisterProvider';
+import { RegisterAgent } from './pages/RegisterAgent';
+import { RealEstate } from './pages/RealEstate';
+import { PropertyDetail } from './pages/PropertyDetail';
+import { AgentDashboard } from './pages/AgentDashboard';
 import { Services } from './pages/Services';
 import { RequestTracking } from './pages/RequestTracking';
 import { ProviderDashboard } from './pages/ProviderDashboard';
@@ -32,6 +36,8 @@ export default function App() {
         <Route path="/order/:orderId" element={<OrderTracking />} />
         <Route path="/orders" element={<Orders />} />
         <Route path="/services" element={<Services />} />
+        <Route path="/real-estate" element={<RealEstate />} />
+        <Route path="/property/:propertyId" element={<PropertyDetail />} />
         <Route path="/request/:requestId" element={<RequestTracking />} />
         <Route path="/partner" element={<PartnerPay />} />
         <Route path="/login" element={<Login />} />
@@ -41,9 +47,11 @@ export default function App() {
         <Route path="/register/rider" element={<RegisterRider />} />
         <Route path="/register/customer" element={<RegisterCustomer />} />
         <Route path="/register/provider" element={<RegisterProvider />} />
+        <Route path="/register/agent" element={<RegisterAgent />} />
         <Route path="/vendor" element={<VendorDashboard />} />
         <Route path="/rider" element={<RiderDashboard />} />
         <Route path="/provider" element={<ProviderDashboard />} />
+        <Route path="/agent" element={<AgentDashboard />} />
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

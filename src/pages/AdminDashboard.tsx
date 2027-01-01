@@ -11,15 +11,19 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { PLATFORM_PAYOUT } from '../config';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 import { PAYMENT_LABELS, getCity } from '../data';
 import {
+  approveProperty,
   approveVendor,
+  confirmPropertyFee,
   finalizePayout,
   getAdminOverview,
+  markPropertySuccessFeePaid,
   refreshPayouts,
+  rejectProperty,
   rejectVendor,
   resendPayoutOtp,
   runPayouts,
@@ -27,6 +31,7 @@ import {
   type LedgerStatus,
   type PayoutResult,
 } from '../lib/api';
+import { propertyStatusLabel, successFeeLabel } from '../lib/realEstate';
 import { formatDate, formatNaira } from '../lib/format';
 import { orderStatusLabel } from '../lib/orderStatus';
 
@@ -48,6 +53,7 @@ export function AdminDashboard() {
   const [actionError, setActionError] = useState('');
   const [message, setMessage] = useState('');
   const [busyVendorId, setBusyVendorId] = useState<number | null>(null);
+  const [busyPropertyId, setBusyPropertyId] = useState<string | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [payoutResult, setPayoutResult] = useState<PayoutResult | null>(null);
   const [otpValues, setOtpValues] = useState<Record<number, string>>({});
@@ -112,6 +118,35 @@ export function AdminDashboard() {
       setActionError(caught instanceof Error ? caught.message : 'Could not update this vendor.');
     } finally {
       setBusyVendorId(null);
+    }
+  }
+
+  async function handleProperty(
+    propertyId: string,
+    action: 'confirm-fee' | 'approve' | 'reject' | 'success-fee-paid',
+  ) {
+    setBusyPropertyId(propertyId);
+    setActionError('');
+    setMessage('');
+    try {
+      if (action === 'confirm-fee') {
+        await confirmPropertyFee(propertyId);
+        setMessage('Service fee confirmed. The listing is now waiting for proof review.');
+      } else if (action === 'approve') {
+        await approveProperty(propertyId);
+        setMessage('Property listing approved and published.');
+      } else if (action === 'reject') {
+        await rejectProperty(propertyId);
+        setMessage('Property listing rejected. The agent can see the note.');
+      } else {
+        await markPropertySuccessFeePaid(propertyId);
+        setMessage('Success fee marked as paid.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this property.');
+    } finally {
+      setBusyPropertyId(null);
     }
   }
 
@@ -371,6 +406,135 @@ export function AdminDashboard() {
                         >
                           <XCircle size={16} aria-hidden="true" /> Reject
                         </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
+                <span className="eyebrow">Real estate</span>
+                <h2>Agent listings and fees</h2>
+              </div>
+              <span className="dash-count">{overview.properties.length} listing(s)</span>
+            </div>
+            {overview.properties.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No property listings yet.</h3>
+                <p>New listings from real estate agents appear here for fee check and approval.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.properties.map((property) => (
+                  <article className="dash-card" key={property.id}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{property.title}</span>
+                        <span className="order-date">
+                          {property.id} · {property.propertyType === 'land' ? 'Land' : 'House'} ·{' '}
+                          {getCity(property.cityId).name}
+                        </span>
+                      </div>
+                      <span
+                        className={`status-pill ${
+                          property.status === 'active' || property.status === 'sold'
+                            ? 'status-done'
+                            : 'status-pending'
+                        }`}
+                      >
+                        {propertyStatusLabel(property.status)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>
+                          Agent: {property.agent?.name} · {property.agent?.agencyName}
+                        </span>
+                        <span>Email: {property.agent?.email}</span>
+                        <span>Phone: {property.agent?.phone}</span>
+                        <span>
+                          {property.area}, {property.location}, {property.cityName}
+                        </span>
+                        <span>
+                          Size: {property.size} · Price: {formatNaira(property.price)}
+                        </span>
+                        <span>
+                          Service fee: {formatNaira(property.feeAmount ?? 0)} ·{' '}
+                          {property.feeStatus === 'paid'
+                            ? `Paid${property.paidAt ? ` ${formatDate(property.paidAt)}` : ''}`
+                            : 'Unpaid'}
+                        </span>
+                        {property.successFee ? (
+                          <span>
+                            Success fee: {formatNaira(property.successFee)} ·{' '}
+                            {successFeeLabel(property.successFeeStatus)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="form-note">
+                        <strong>Proof stated by agent:</strong> {property.proofNote}
+                      </p>
+                      {property.reviewNote && (
+                        <p className="form-note">
+                          <strong>Review note:</strong> {property.reviewNote}
+                        </p>
+                      )}
+                      <div className="dash-actions">
+                        {property.feeStatus !== 'paid' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyPropertyId === property.id}
+                            onClick={() => void handleProperty(property.id, 'confirm-fee')}
+                          >
+                            {busyPropertyId === property.id ? 'Saving…' : 'Confirm ₦150,000 fee'}
+                          </button>
+                        )}
+                        {property.feeStatus === 'paid' &&
+                          property.status !== 'active' &&
+                          property.status !== 'sold' && (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={busyPropertyId === property.id}
+                              onClick={() => void handleProperty(property.id, 'approve')}
+                            >
+                              <CheckCircle2 size={16} aria-hidden="true" />
+                              {busyPropertyId === property.id ? 'Saving…' : 'Approve and publish'}
+                            </button>
+                          )}
+                        {property.status !== 'sold' && property.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={busyPropertyId === property.id}
+                            onClick={() => void handleProperty(property.id, 'reject')}
+                          >
+                            <XCircle size={16} aria-hidden="true" /> Reject
+                          </button>
+                        )}
+                        {property.status === 'sold' && property.successFeeStatus === 'due' && (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyPropertyId === property.id}
+                            onClick={() => void handleProperty(property.id, 'success-fee-paid')}
+                          >
+                            {busyPropertyId === property.id ? 'Saving…' : 'Mark success fee paid'}
+                          </button>
+                        )}
+                        {property.status === 'active' && (
+                          <Link
+                            to={`/property/${encodeURIComponent(property.id)}`}
+                            className="btn btn-ghost"
+                          >
+                            View listing
+                          </Link>
+                        )}
                       </div>
                     </div>
                   </article>
