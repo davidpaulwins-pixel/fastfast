@@ -1986,8 +1986,6 @@ app.post(
     const phone = cleanNigerianPhone(body.phone);
     const password = cleanPassword(body.password);
     const cityId = CITY_MAP[body.cityId] ? body.cityId : 'lagos';
-    const latitude = cleanCoordinate(body.latitude, 'Latitude');
-    const longitude = cleanCoordinate(body.longitude, 'Longitude');
     const bank = cleanBankDetails(body);
     const passwordHash = await bcrypt.hash(password, 10);
     const stamp = now();
