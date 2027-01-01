@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Bike, LockKeyhole, LogIn, ShieldCheck, Store } from 'lucide-react';
+import { ArrowRight, Bike, LockKeyhole, LogIn, ShieldCheck, Store, UserRound } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { dashboardPath, useAuth } from '../context/AuthContext';
 
@@ -54,8 +54,8 @@ export function Login() {
           </span>
           <h1>Welcome back.</h1>
           <p className="auth-lede">
-            Log in to manage your store orders, accept delivery jobs, or run the FASTFAST admin
-            console.
+            Log in to see your orders as a customer, manage your store orders as a vendor, accept
+            delivery jobs as a rider, or run the FASTFAST admin console.
           </p>
 
           <form className="auth-form" onSubmit={submit} noValidate>
@@ -99,15 +99,25 @@ export function Login() {
 
           <div className="auth-links">
             <span>New to FASTFAST?</span>
+            <Link to="/register/customer">Create a customer account</Link>
             <Link to="/register/vendor">Create a vendor account</Link>
             <Link to="/register/rider">Create a rider account</Link>
           </div>
         </section>
 
         <aside className="auth-side">
-          <span className="eyebrow">One account, your work</span>
-          <h2>Built for vendors and riders.</h2>
+          <span className="eyebrow">One account for everyone</span>
+          <h2>Shop, sell, or ride with FASTFAST.</h2>
           <div className="auth-role-list">
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-orange">
+                <UserRound size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Customers</strong>
+                <p>Create an account, place orders, and find all your orders in one place.</p>
+              </div>
+            </div>
             <div className="auth-role">
               <span className="auth-role-icon">
                 <Store size={20} aria-hidden="true" />

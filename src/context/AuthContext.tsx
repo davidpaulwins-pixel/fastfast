@@ -20,6 +20,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function dashboardPath(role: Role): string {
   if (role === 'vendor') return '/vendor';
   if (role === 'rider') return '/rider';
+  if (role === 'customer') return '/orders';
   return '/admin';
 }
 

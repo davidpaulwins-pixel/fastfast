@@ -10,6 +10,7 @@ import { SendPackage } from './pages/SendPackage';
 import { Login } from './pages/Login';
 import { RegisterVendor } from './pages/RegisterVendor';
 import { RegisterRider } from './pages/RegisterRider';
+import { RegisterCustomer } from './pages/RegisterCustomer';
 import { VendorDashboard } from './pages/VendorDashboard';
 import { RiderDashboard } from './pages/RiderDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register/vendor" element={<RegisterVendor />} />
         <Route path="/register/rider" element={<RegisterRider />} />
+        <Route path="/register/customer" element={<RegisterCustomer />} />
         <Route path="/vendor" element={<VendorDashboard />} />
         <Route path="/rider" element={<RiderDashboard />} />
         <Route path="/admin" element={<AdminDashboard />} />

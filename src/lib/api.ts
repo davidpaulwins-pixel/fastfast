@@ -9,7 +9,7 @@ import type {
   Speed,
 } from '../types';
 
-export type Role = 'vendor' | 'rider' | 'admin';
+export type Role = 'vendor' | 'rider' | 'admin' | 'customer';
 export type AccountStatus = 'active' | 'pending' | 'suspended';
 export type OrderStatus =
   | 'pending_payment'
@@ -326,6 +326,13 @@ export interface RegisterVendorPayload {
   accountName: string;
 }
 
+export interface RegisterCustomerPayload {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+}
+
 export interface RegisterRiderPayload {
   fullName: string;
   email: string;
@@ -411,18 +418,23 @@ export const registerVendor = (payload: RegisterVendorPayload) =>
   api<{ message: string; status: 'pending' }>('/auth/register/vendor', { method: 'POST', body: payload });
 export const registerRider = (payload: RegisterRiderPayload) =>
   api<{ user: AuthUser }>('/auth/register/rider', { method: 'POST', body: payload });
+export const registerCustomer = (payload: RegisterCustomerPayload) =>
+  api<{ user: AuthUser }>('/auth/register/customer', { method: 'POST', body: payload });
 export const getBanks = () => api<{ banks: { name: string; code: string }[] }>('/paystack/banks');
 
 /* Customer orders */
 export const createOrder = (payload: CreateOrderPayload) =>
   api<CreateOrderResult>('/orders', { method: 'POST', body: payload });
-export const getOrder = (orderId: string, token: string) =>
-  api<{ order: ApiOrder }>(`/orders/${encodeURIComponent(orderId)}?t=${encodeURIComponent(token)}`);
-export const payOrder = (orderId: string, token: string) =>
+export const getOrder = (orderId: string, token?: string) =>
+  api<{ order: ApiOrder }>(
+    `/orders/${encodeURIComponent(orderId)}${token ? `?t=${encodeURIComponent(token)}` : ''}`,
+  );
+export const payOrder = (orderId: string, token?: string) =>
   api<{ authorizationUrl: string }>(`/orders/${encodeURIComponent(orderId)}/pay`, {
     method: 'POST',
-    body: { token },
+    body: token ? { token } : {},
   });
+export const getCustomerOrders = () => api<{ orders: ApiOrder[] }>('/customer/orders');
 
 /* Vendor */
 export const getVendorOrders = () => api<{ orders: VendorOrder[] }>('/vendor/orders');

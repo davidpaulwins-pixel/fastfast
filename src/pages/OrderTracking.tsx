@@ -43,9 +43,9 @@ export function OrderTracking() {
 
   const loadOrder = useCallback(
     async (silent = false) => {
-      if (!orderId || !token) {
+      if (!orderId) {
         setLoading(false);
-        setError('This order link is not valid. Open your orders list on this device.');
+        setError('This order link is not valid. Open your orders list.');
         return;
       }
       try {
@@ -88,11 +88,11 @@ export function OrderTracking() {
   }, []);
 
   async function handlePay() {
-    if (!order || !token || paying) return;
+    if (!order || paying) return;
     setPaying(true);
     setPayError('');
     try {
-      const result = await payOrder(order.id, token);
+      const result = await payOrder(order.id, token || undefined);
       window.location.assign(result.authorizationUrl);
     } catch (caught) {
       setPayError(caught instanceof Error ? caught.message : 'Could not start Paystack payment.');

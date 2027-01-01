@@ -69,7 +69,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin')),
+    role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer')),
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
     created_at TEXT NOT NULL
   );
@@ -117,6 +117,7 @@ db.exec(`
     paid_at TEXT,
     fulfillment_status TEXT NOT NULL,
     rider_user_id INTEGER REFERENCES users(id),
+    customer_user_id INTEGER REFERENCES users(id),
     has_products INTEGER NOT NULL DEFAULT 0,
     has_shipments INTEGER NOT NULL DEFAULT 0,
     customer_json TEXT NOT NULL,
@@ -169,6 +170,44 @@ db.exec(`
 const ledgerColumns = db.prepare('PRAGMA table_info(ledger_entries)').all();
 if (!ledgerColumns.some((column) => column.name === 'otp_required')) {
   db.exec('ALTER TABLE ledger_entries ADD COLUMN otp_required INTEGER NOT NULL DEFAULT 0;');
+}
+
+/* Existing databases need the customer role allowed in the users table. */
+const usersTableSql =
+  db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql || '';
+if (!usersTableSql.includes("'customer'")) {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('vendor', 'rider', 'admin', 'customer')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'suspended')),
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO users_new (id, email, password_hash, full_name, phone, role, status, created_at)
+        SELECT id, email, password_hash, full_name, phone, role, status, created_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+    `);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('PRAGMA foreign_keys = ON;');
+}
+
+/* Existing databases need the order-to-customer link added once. */
+const orderColumns = db.prepare('PRAGMA table_info(orders)').all();
+if (!orderColumns.some((column) => column.name === 'customer_user_id')) {
+  db.exec('ALTER TABLE orders ADD COLUMN customer_user_id INTEGER REFERENCES users(id);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_user_id);');
 }
 
 const now = () => new Date().toISOString();
@@ -1202,6 +1241,30 @@ app.post(
   }),
 );
 
+app.post(
+  '/api/auth/register/customer',
+  asyncRoute(async (req, res) => {
+    const body = req.body || {};
+    const email = cleanEmail(body.email);
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      throw new HttpError(409, 'An account with this email already exists.');
+    }
+    const fullName = cleanText(body.fullName, { field: 'Full name', min: 2, max: 100 });
+    const phone = cleanNigerianPhone(body.phone);
+    const password = cleanPassword(body.password);
+    const passwordHash = await bcrypt.hash(password, 10);
+    const stamp = now();
+    const result = db
+      .prepare(
+        'INSERT INTO users (email, password_hash, full_name, phone, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(email, passwordHash, fullName, phone, 'customer', 'active', stamp);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(result.lastInsertRowid));
+    createSession(req, res, user.id);
+    res.status(201).json({ user: userProfile(user) });
+  }),
+);
+
 /* ------------------------------- Orders ----------------------------------- */
 
 app.post(
@@ -1209,6 +1272,11 @@ app.post(
   asyncRoute(async (req, res) => {
     const draft = buildOrderDraft(req.body);
     const paymentMethod = draft.paymentMethod;
+    const accountCustomer =
+      req.user && req.user.role === 'customer' && req.user.status === 'active' ? req.user : null;
+    if (accountCustomer) {
+      draft.customer.email = draft.customer.email || accountCustomer.email;
+    }
 
     if (paymentMethod !== 'cod') {
       if (!paystackConfigured()) {
@@ -1242,9 +1310,10 @@ app.post(
       db.prepare(
         `INSERT INTO orders
           (id, access_token, city_id, speed, payment_method, payment_status, paystack_reference,
-           fulfillment_status, has_products, has_shipments, customer_json, lines_json, totals_json,
-           shares_json, delivery_code, eta_label, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           fulfillment_status, rider_user_id, customer_user_id, has_products, has_shipments,
+           customer_json, lines_json, totals_json, shares_json, delivery_code, eta_label,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         orderId,
         accessToken,
@@ -1254,6 +1323,8 @@ app.post(
         paymentStatus,
         reference,
         fulfillmentStatus,
+        null,
+        accountCustomer ? accountCustomer.id : null,
         draft.hasProducts ? 1 : 0,
         draft.hasShipments ? 1 : 0,
         JSON.stringify(draft.customer),
@@ -1315,10 +1386,26 @@ app.get(
   asyncRoute(async (req, res) => {
     const order = getOrderRow(req.params.id);
     const token = String(req.query.t ?? '');
-    if (!order || !token || token !== order.access_token) {
+    const isOwner =
+      req.user &&
+      req.user.role === 'customer' &&
+      order &&
+      order.customer_user_id === req.user.id;
+    if (!order || ((!token || token !== order.access_token) && !isOwner)) {
       throw new HttpError(404, 'Order not found. Check your order link.');
     }
     res.json({ order: orderForCustomer(order, 1) });
+  }),
+);
+
+app.get(
+  '/api/customer/orders',
+  requireRole('customer'),
+  asyncRoute(async (req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM orders WHERE customer_user_id = ? ORDER BY created_at DESC LIMIT 100')
+      .all(req.user.id);
+    res.json({ orders: rows.map((row) => orderForCustomer(row, 1)) });
   }),
 );
 
@@ -1327,7 +1414,12 @@ app.post(
   asyncRoute(async (req, res) => {
     const order = getOrderRow(req.params.id);
     const token = String(req.body?.token ?? '');
-    if (!order || !token || token !== order.access_token) {
+    const isOwner =
+      req.user &&
+      req.user.role === 'customer' &&
+      order &&
+      order.customer_user_id === req.user.id;
+    if (!order || ((!token || token !== order.access_token) && !isOwner)) {
       throw new HttpError(404, 'Order not found.');
     }
     if (order.payment_status === 'paid' || order.payment_status === 'cod') {

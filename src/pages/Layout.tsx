@@ -40,7 +40,9 @@ export function Layout() {
       ? 'Vendor'
       : user.role === 'rider'
         ? 'Rider'
-        : 'Admin'
+        : user.role === 'customer'
+          ? 'Account'
+          : 'Admin'
     : 'Log in';
   const accountTo = user ? dashboardPath(user.role) : '/login';
 
@@ -109,8 +111,10 @@ export function Layout() {
               className="account-pill"
               aria-label={
                 user
-                  ? `Open your ${accountLabel.toLowerCase()} dashboard`
-                  : 'Log in or create a vendor or rider account'
+                  ? user.role === 'customer'
+                    ? 'Open your customer account'
+                    : `Open your ${accountLabel.toLowerCase()} dashboard`
+                  : 'Log in or create an account'
               }
             >
               <UserRound size={16} aria-hidden="true" />
@@ -176,7 +180,7 @@ export function Layout() {
             <Link to="/orders">My orders</Link>
             <Link to="/register/vendor">Sell on FASTFAST</Link>
             <Link to="/register/rider">Ride with FASTFAST</Link>
-            <Link to="/login">Vendor &amp; rider login</Link>
+            <Link to="/login">Log in or sign up</Link>
             <button type="button" onClick={() => setRequestOpen(true)}>
               Personal shopper
             </button>

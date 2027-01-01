@@ -15,6 +15,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { SmartImage } from '../components/SmartImage';
 import { useStore } from '../context/StoreContext';
+import { useAuth } from '../context/AuthContext';
 import { STORE_MAP, getCity } from '../data';
 import { getConfig } from '../lib/api';
 import { formatNaira } from '../lib/format';
@@ -32,14 +33,16 @@ export function Checkout() {
     storedCustomer,
   } = useStore();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const accountCustomer = user?.role === 'customer' ? user : null;
 
   const initialArea =
     storedCustomer?.area && city.areas.includes(storedCustomer.area) ? storedCustomer.area : '';
 
   const [form, setForm] = useState({
-    fullName: storedCustomer?.fullName ?? '',
-    phone: storedCustomer?.phone ?? '',
-    email: storedCustomer?.email ?? '',
+    fullName: storedCustomer?.fullName ?? accountCustomer?.fullName ?? '',
+    phone: storedCustomer?.phone ?? accountCustomer?.phone ?? '',
+    email: storedCustomer?.email ?? accountCustomer?.email ?? '',
     address: storedCustomer?.address ?? '',
     area: initialArea,
     landmark: storedCustomer?.landmark ?? '',

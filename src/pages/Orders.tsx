@@ -3,13 +3,15 @@ import { ArrowRight, ClipboardList, Package } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { SmartImage } from '../components/SmartImage';
 import { useStore } from '../context/StoreContext';
+import { useAuth } from '../context/AuthContext';
 import { getCity } from '../data';
-import { getOrder, type ApiOrder } from '../lib/api';
+import { getCustomerOrders, getOrder, type ApiOrder } from '../lib/api';
 import { formatDate, formatNaira } from '../lib/format';
 import { orderStatusLabel } from '../lib/orderStatus';
 
 export function Orders() {
   const { orderAccess } = useStore();
+  const { user } = useAuth();
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -23,22 +25,30 @@ export function Orders() {
     let active = true;
 
     async function loadOrders() {
-      if (orderAccess.length === 0) {
-        if (active) {
-          setOrders([]);
-          setError('');
-          setLoading(false);
-        }
-        return;
-      }
-      const results = await Promise.allSettled(orderAccess.map((item) => getOrder(item.id, item.token)));
+      const localResults = await Promise.allSettled(
+        orderAccess.map((item) => getOrder(item.id, item.token)),
+      );
       if (!active) return;
-      const loaded = results
-        .filter((result): result is PromiseFulfilledResult<{ order: ApiOrder }> => result.status === 'fulfilled')
-        .map((result) => result.value.order)
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      const byId = new Map<string, ApiOrder>();
+      for (const result of localResults) {
+        if (result.status === 'fulfilled') byId.set(result.value.order.id, result.value.order);
+      }
+      let accountFailed = false;
+      if (user?.role === 'customer') {
+        try {
+          const account = await getCustomerOrders();
+          if (!active) return;
+          for (const order of account.orders) byId.set(order.id, order);
+        } catch {
+          accountFailed = true;
+        }
+      }
+      if (!active) return;
+      const loaded = [...byId.values()].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
       setOrders(loaded);
-      if (loaded.length === 0) {
+      if (loaded.length === 0 && (accountFailed || orderAccess.length > 0)) {
         setError('Could not load your orders from the server. Check your connection and try again.');
       } else {
         setError('');
@@ -52,7 +62,7 @@ export function Orders() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [orderAccess]);
+  }, [orderAccess, user]);
 
   return (
     <div className="container page">
@@ -62,8 +72,9 @@ export function Orders() {
         </span>
         <h1>Your orders</h1>
         <p>
-          Orders placed on this device, newest first. Open one to see live status, your delivery
-          code and the fair-share receipt.
+          {user?.role === 'customer'
+            ? 'Orders in your account, newest first. Open one to see live status, your delivery code and the fair-share receipt.'
+            : 'Orders placed on this device, newest first. Open one to see live status, your delivery code and the fair-share receipt.'}
         </p>
       </div>
 
