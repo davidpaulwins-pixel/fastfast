@@ -154,7 +154,19 @@ export function Login() {
               </span>
               <div>
                 <strong>Real estate agents</strong>
-                <p>Advertise houses and land. Pay ₦150,000 per listing and 1% when it sells.</p>
+                <p>
+                  Advertise houses and land. Pay ₦150,000 per listing, upload proof, and pay 1% when
+                  it sells.
+                </p>
+              </div>
+            </div>
+            <div className="auth-role">
+              <span className="auth-role-icon auth-role-icon-dark">
+                <ShieldCheck size={20} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>Property buyers</strong>
+                <p>Verify your identity before you contact an agent or book an inspection.</p>
               </div>
             </div>
             <div className="auth-role">

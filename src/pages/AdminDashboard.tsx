@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  FileText,
+  IdCard,
   Landmark,
   LogOut,
   RefreshCw,
@@ -23,15 +25,23 @@ import {
   getAdminOverview,
   markPropertySuccessFeePaid,
   refreshPayouts,
+  rejectBuyer,
   rejectProperty,
   rejectVendor,
   resendPayoutOtp,
   runPayouts,
+  verifyBuyer,
   type AdminOverview,
   type LedgerStatus,
   type PayoutResult,
 } from '../lib/api';
-import { propertyStatusLabel, successFeeLabel } from '../lib/realEstate';
+import {
+  buyerVerificationStatusLabel,
+  propertyDocumentKindLabel,
+  propertyStatusLabel,
+  successFeeLabel,
+  verificationStatusLabel,
+} from '../lib/realEstate';
 import { formatDate, formatNaira } from '../lib/format';
 import { orderStatusLabel } from '../lib/orderStatus';
 
@@ -54,6 +64,7 @@ export function AdminDashboard() {
   const [message, setMessage] = useState('');
   const [busyVendorId, setBusyVendorId] = useState<number | null>(null);
   const [busyPropertyId, setBusyPropertyId] = useState<string | null>(null);
+  const [busyBuyerId, setBusyBuyerId] = useState<number | null>(null);
   const [payoutBusy, setPayoutBusy] = useState(false);
   const [payoutResult, setPayoutResult] = useState<PayoutResult | null>(null);
   const [otpValues, setOtpValues] = useState<Record<number, string>>({});
@@ -147,6 +158,26 @@ export function AdminDashboard() {
       setActionError(caught instanceof Error ? caught.message : 'Could not update this property.');
     } finally {
       setBusyPropertyId(null);
+    }
+  }
+
+  async function handleBuyer(userId: number, action: 'verify' | 'reject') {
+    setBusyBuyerId(userId);
+    setActionError('');
+    setMessage('');
+    try {
+      if (action === 'verify') {
+        await verifyBuyer(userId);
+        setMessage('Buyer identity verified. They can now contact agents.');
+      } else {
+        await rejectBuyer(userId);
+        setMessage('Buyer identity check rejected. The buyer can see the note.');
+      }
+      await load(true);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not update this buyer.');
+    } finally {
+      setBusyBuyerId(null);
     }
   }
 
@@ -417,6 +448,95 @@ export function AdminDashboard() {
           <section className="dash-section">
             <div className="section-head small-head">
               <div>
+                <span className="eyebrow">Buyers</span>
+                <h2>Buyer identity checks</h2>
+              </div>
+              <span className="dash-count">{overview.buyerVerifications.length} buyer(s)</span>
+            </div>
+            {overview.buyerVerifications.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No buyer identity checks yet.</h3>
+                <p>Buyers who submit their ID for property contact appear here.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.buyerVerifications.map((buyer) => (
+                  <article className="dash-card" key={buyer.userId}>
+                    <div className="dash-card-head">
+                      <div className="order-card-id">
+                        <span className="order-id">{buyer.fullLegalName}</span>
+                        <span className="order-date">
+                          Buyer #{buyer.userId} · {buyer.accountEmail}
+                        </span>
+                      </div>
+                      <span
+                        className={`status-pill ${
+                          buyer.status === 'verified' ? 'status-done' : 'status-pending'
+                        }`}
+                      >
+                        {buyerVerificationStatusLabel(buyer.status)}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>Account name: {buyer.accountName}</span>
+                        <span>Account phone: {buyer.accountPhone}</span>
+                        <span>Legal name: {buyer.fullLegalName}</span>
+                        <span>Phone: {buyer.phone}</span>
+                        <span>
+                          ID: {buyer.idType.replace('_', ' ')} · {buyer.idNumber}
+                        </span>
+                        <span>Address: {buyer.address}</span>
+                        <span>
+                          Next of kin: {buyer.nextOfKinName} · {buyer.nextOfKinPhone}
+                        </span>
+                        <span>Submitted: {formatDate(buyer.submittedAt)}</span>
+                        <span>ID file: {buyer.documentFileName}</span>
+                        {buyer.reviewNote && <span>Review note: {buyer.reviewNote}</span>}
+                      </div>
+                      <div className="admin-doc-list">
+                        {buyer.userId !== undefined && (
+                          <a
+                            href={`/api/admin/buyer-verifications/${buyer.userId}/document`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="admin-doc-link"
+                          >
+                            <IdCard size={14} aria-hidden="true" /> View ID document
+                          </a>
+                        )}
+                      </div>
+                      {buyer.status === 'pending' && buyer.userId !== undefined && (
+                        <div className="dash-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={busyBuyerId === buyer.userId}
+                            onClick={() => void handleBuyer(buyer.userId as number, 'verify')}
+                          >
+                            <CheckCircle2 size={16} aria-hidden="true" />
+                            {busyBuyerId === buyer.userId ? 'Saving…' : 'Verify buyer'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={busyBuyerId === buyer.userId}
+                            onClick={() => void handleBuyer(buyer.userId as number, 'reject')}
+                          >
+                            <XCircle size={16} aria-hidden="true" /> Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
                 <span className="eyebrow">Real estate</span>
                 <h2>Agent listings and fees</h2>
               </div>
@@ -468,6 +588,11 @@ export function AdminDashboard() {
                             ? `Paid${property.paidAt ? ` ${formatDate(property.paidAt)}` : ''}`
                             : 'Unpaid'}
                         </span>
+                        {property.verificationStatus && (
+                          <span>
+                            Verification: {verificationStatusLabel(property.verificationStatus)}
+                          </span>
+                        )}
                         {property.successFee ? (
                           <span>
                             Success fee: {formatNaira(property.successFee)} ·{' '}
@@ -478,6 +603,22 @@ export function AdminDashboard() {
                       <p className="form-note">
                         <strong>Proof stated by agent:</strong> {property.proofNote}
                       </p>
+                      {property.documents && property.documents.length > 0 && (
+                        <div className="admin-doc-list">
+                          {property.documents.map((doc) => (
+                            <a
+                              key={doc.id}
+                              href={doc.fileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="admin-doc-link"
+                            >
+                              <FileText size={14} aria-hidden="true" />{' '}
+                              {propertyDocumentKindLabel(doc.kind)}: {doc.fileName}
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       {property.reviewNote && (
                         <p className="form-note">
                           <strong>Review note:</strong> {property.reviewNote}
@@ -496,7 +637,9 @@ export function AdminDashboard() {
                         )}
                         {property.feeStatus === 'paid' &&
                           property.status !== 'active' &&
-                          property.status !== 'sold' && (
+                          property.status !== 'sold' &&
+                          (property.verificationStatus === 'submitted' ||
+                          property.verificationStatus === 'verified' ? (
                             <button
                               type="button"
                               className="btn btn-primary"
@@ -506,7 +649,11 @@ export function AdminDashboard() {
                               <CheckCircle2 size={16} aria-hidden="true" />
                               {busyPropertyId === property.id ? 'Saving…' : 'Approve and publish'}
                             </button>
-                          )}
+                          ) : (
+                            <span className="form-note">
+                              Waiting for the agent to upload and submit pictures and proof.
+                            </span>
+                          ))}
                         {property.status !== 'sold' && property.status !== 'rejected' && (
                           <button
                             type="button"

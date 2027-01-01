@@ -14,7 +14,7 @@ Same-day delivery marketplace for food, appliances, furniture, market goods and 
 - **Live rider map:** a rider can share their live location from an active job. The customer sees the rider on an OpenStreetMap map on the order page.
 - **DP Accessories:** a store with perfumes, bras, pillow sheets, boxers, suitcases, towels, clothing, football boots and creams.
 - **Services:** customers send requests for barber shops, ladies hair salons, nail salons, car wash, mechanics and grocery errands. Barbers, salons, car wash vendors and mechanics create a provider account, log in and accept requests. Riders see grocery errand requests in their city. Customers can also call listed providers directly. FASTFAST does not take payment for service requests.
-- **Real estate:** real estate agents create an account and advertise houses and land. Each listing costs a ₦150,000 service fee. The agent sends proof of ownership and proof of business to `07048114243`, `08146213519` or `davipaulwins@gmail.com`. Admin confirms the fee and checks the proof before the listing goes live. When a property sells, FASTFAST takes a 1% success fee from the sale price. Buyers call the agent directly and pay the agent.
+- **Real estate:** real estate agents create an account and advertise houses and land. Each listing costs a ₦150,000 service fee. After admin confirms the fee, the agent is taken to a secure upload page to add pictures, proof of ownership, a government ID and proof of real estate business. FASTFAST admin reviews the files before the listing goes live. When a property sells, FASTFAST takes a 1% success fee from the sale price. Buyers must log in and verify their identity with a government ID before they can see agent contact details. FASTFAST does not take payment for property sales.
 - **Paystack:** checkout initialization, callbacks, signed webhooks, bank list, transfer recipients, payouts and payout status refresh. Online payments and payouts stay off until `PAYSTACK_SECRET_KEY` is set.
 
 ## What is not included yet
@@ -129,7 +129,7 @@ Payments are shown as off on checkout when `PAYSTACK_SECRET_KEY` is missing. Cus
 - `src/pages/VendorDashboard.tsx`, `RiderDashboard.tsx`, `AdminDashboard.tsx` — role dashboards.
 - `src/pages/Checkout.tsx`, `OrderTracking.tsx`, `Orders.tsx` — real customer ordering.
 - `src/pages/Services.tsx`, `RequestTracking.tsx`, `ProviderDashboard.tsx` — service requests, provider accounts and grocery errands.
-- `src/pages/RealEstate.tsx`, `PropertyDetail.tsx`, `RegisterAgent.tsx`, `AgentDashboard.tsx` — real estate listings, agent accounts, listing fee and success fee.
+- `src/pages/RealEstate.tsx`, `PropertyDetail.tsx`, `RegisterAgent.tsx`, `AgentDashboard.tsx`, `AgentPropertyUpload.tsx`, `VerifyIdentity.tsx` — real estate listings, agent accounts, secure document upload, buyer identity checks, listing fee and success fee.
 - `render.yaml` — Render Blueprint with a persistent disk.
 
 ## Backups

@@ -280,9 +280,31 @@ export interface AdminRider {
 export interface PropertyAgent {
   name: string;
   agencyName: string | null;
-  phone: string;
-  email: string;
+  phone: string | null;
+  email: string | null;
   area?: string | null;
+}
+
+export type PropertyDocumentKind =
+  | 'property_photo'
+  | 'ownership_proof'
+  | 'agent_id'
+  | 'agent_business_proof';
+
+export interface PropertyDocument {
+  id: number;
+  kind: PropertyDocumentKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  fileUrl?: string;
+}
+
+export interface PropertyPhoto {
+  id: number;
+  fileName: string;
+  url: string;
 }
 
 export interface PropertyListing {
@@ -301,6 +323,8 @@ export interface PropertyListing {
   createdAt: string;
   publishedAt: string | null;
   soldAt: string | null;
+  photos?: PropertyPhoto[];
+  canContact?: boolean;
   agent: PropertyAgent | null;
   proofNote?: string;
   feeAmount?: number;
@@ -312,6 +336,54 @@ export interface PropertyListing {
   salePrice?: number | null;
   successFee?: number | null;
   successFeeStatus?: 'none' | 'due' | 'paid';
+  verificationStatus?: 'awaiting_documents' | 'submitted' | 'verified' | 'rejected';
+  documentsSubmittedAt?: string | null;
+  documents?: PropertyDocument[];
+}
+
+export type BuyerIdType = 'nin' | 'passport' | 'drivers_license' | 'voter_card';
+
+export interface BuyerVerification {
+  status: 'pending' | 'verified' | 'rejected';
+  userId?: number;
+  accountName?: string;
+  accountEmail?: string;
+  accountPhone?: string;
+  fullLegalName: string;
+  phone: string;
+  idType: BuyerIdType;
+  idNumber: string;
+  address: string;
+  nextOfKinName: string;
+  nextOfKinPhone: string;
+  documentFileName: string;
+  documentMimeType: string;
+  documentSizeBytes: number;
+  submittedAt: string;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  updatedAt: string;
+  hasDocument?: boolean;
+}
+
+export interface BuyerVerificationPayload {
+  fullLegalName: string;
+  phone: string;
+  idType: BuyerIdType;
+  idNumber: string;
+  address: string;
+  nextOfKinName: string;
+  nextOfKinPhone: string;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface PropertyDocumentUploadPayload {
+  kind: PropertyDocumentKind;
+  fileName: string;
+  mimeType: string;
+  dataBase64: string;
 }
 
 export interface AgentPropertiesResponse {
@@ -368,6 +440,7 @@ export interface AdminOverview {
   pendingVendors: PendingVendor[];
   riders: AdminRider[];
   properties: PropertyListing[];
+  buyerVerifications: BuyerVerification[];
   recentOrders: AdminOrderRow[];
   ledger: AdminLedgerEntry[];
   paystackConfigured: boolean;
@@ -640,6 +713,24 @@ export const payPropertyFee = (propertyId: string) =>
   api<{ authorizationUrl: string }>(`/agent/properties/${encodeURIComponent(propertyId)}/pay-fee`, {
     method: 'POST',
   });
+export const uploadPropertyDocument = (
+  propertyId: string,
+  payload: PropertyDocumentUploadPayload,
+) =>
+  api<{ property: PropertyListing }>(
+    `/agent/properties/${encodeURIComponent(propertyId)}/documents`,
+    { method: 'POST', body: payload },
+  );
+export const deletePropertyDocument = (propertyId: string, docId: number) =>
+  api<{ property: PropertyListing }>(
+    `/agent/properties/${encodeURIComponent(propertyId)}/documents/${docId}`,
+    { method: 'DELETE' },
+  );
+export const submitPropertyDocuments = (propertyId: string) =>
+  api<{ property: PropertyListing }>(
+    `/agent/properties/${encodeURIComponent(propertyId)}/submit-documents`,
+    { method: 'POST' },
+  );
 export const markPropertySold = (propertyId: string, salePrice?: number) =>
   api<{ property: PropertyListing }>(`/agent/properties/${encodeURIComponent(propertyId)}/sold`, {
     method: 'POST',
@@ -659,6 +750,15 @@ export const getServiceRequest = (requestId: string, token?: string) =>
     `/service-requests/${encodeURIComponent(requestId)}${token ? `?t=${encodeURIComponent(token)}` : ''}`,
   );
 export const getCustomerRequests = () => api<{ requests: ServiceRequest[] }>('/customer/requests');
+export const getCustomerVerification = () =>
+  api<{ verification: BuyerVerification | null; propertyContactRequired: boolean }>(
+    '/customer/verification',
+  );
+export const submitCustomerVerification = (payload: BuyerVerificationPayload) =>
+  api<{ verification: BuyerVerification }>('/customer/verification', {
+    method: 'POST',
+    body: payload,
+  });
 export const getBanks = () => api<{ banks: { name: string; code: string }[] }>('/paystack/banks');
 
 /* Customer orders */
@@ -755,3 +855,12 @@ export const markPropertySuccessFeePaid = (propertyId: string) =>
     `/admin/properties/${encodeURIComponent(propertyId)}/success-fee-paid`,
     { method: 'POST' },
   );
+export const verifyBuyer = (userId: number) =>
+  api<{ verification: BuyerVerification }>(`/admin/buyer-verifications/${userId}/verify`, {
+    method: 'POST',
+  });
+export const rejectBuyer = (userId: number, note?: string) =>
+  api<{ verification: BuyerVerification }>(`/admin/buyer-verifications/${userId}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });

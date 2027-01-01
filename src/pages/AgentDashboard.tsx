@@ -22,6 +22,7 @@ import {
   propertyStatusLabel,
   propertyTypeLabel,
   successFeeLabel,
+  verificationStatusLabel,
 } from '../lib/realEstate';
 
 const INITIAL_FORM = {
@@ -41,13 +42,14 @@ const INITIAL_FORM = {
 function ProofNotice() {
   return (
     <div className="proof-notice">
-      <strong>Proof of ownership and proof of business</strong>
+      <strong>Pictures and proof are uploaded on FASTFAST.</strong>
       <p>
-        Send your documents, business details and payment proof to{' '}
+        After FASTFAST confirms your ₦150,000 service fee, you will upload pictures, proof of
+        ownership, your government ID and proof of your real estate business on this platform. For
+        payment proof or questions, contact{' '}
         <a href={`tel:${PROOF_CONTACTS.phones[0]}`}>{PROOF_CONTACTS.phones[0]}</a>,{' '}
         <a href={`tel:${PROOF_CONTACTS.phones[1]}`}>{PROOF_CONTACTS.phones[1]}</a> or{' '}
-        <a href={`mailto:${PROOF_CONTACTS.email}`}>{PROOF_CONTACTS.email}</a>. FASTFAST will not
-        publish a listing until the proof is checked.
+        <a href={`mailto:${PROOF_CONTACTS.email}`}>{PROOF_CONTACTS.email}</a>.
       </p>
     </div>
   );
@@ -102,6 +104,9 @@ function PropertyCard({
             {property.area}, {property.cityName}
           </span>
           <span>{property.location}</span>
+          {property.verificationStatus && (
+            <span>Verification: {verificationStatusLabel(property.verificationStatus)}</span>
+          )}
         </div>
         <p className="form-note">{property.description}</p>
         {property.proofNote && (
@@ -134,10 +139,25 @@ function PropertyCard({
         )}
 
         {feePaid && property.status === 'pending_review' && (
-          <div className="dash-hint">
-            <CheckCircle2 size={15} aria-hidden="true" /> Service fee paid. FASTFAST is checking your
-            proof. Send your documents to the contacts above if you have not sent them yet.
-          </div>
+          <>
+            <div className="dash-hint">
+              <CheckCircle2 size={15} aria-hidden="true" />{' '}
+              {property.verificationStatus === 'submitted'
+                ? 'Service fee confirmed and documents submitted. FASTFAST is reviewing your listing.'
+                : property.verificationStatus === 'verified'
+                  ? 'Service fee confirmed and documents verified. FASTFAST is reviewing your listing.'
+                  : 'Service fee confirmed. Upload your pictures and proof to send this listing for review.'}
+            </div>
+            {property.verificationStatus !== 'submitted' &&
+              property.verificationStatus !== 'verified' && (
+                <Link
+                  to={`/agent/property/${encodeURIComponent(property.id)}/upload`}
+                  className="btn btn-primary"
+                >
+                  Upload pictures and proof
+                </Link>
+              )}
+          </>
         )}
 
         {property.status === 'active' && (
@@ -249,9 +269,22 @@ export function AgentDashboard() {
 
   useEffect(() => {
     const fee = searchParams.get('fee');
-    if (fee === '1') setMessage('Payment received. Your listing is now waiting for FASTFAST review.');
+    if (fee === '1') setMessage('Payment received. Upload your pictures and proof for review.');
     if (fee === '0') setActionError('Payment was not confirmed. Try again or pay to the OPAY account and send proof.');
   }, [searchParams]);
+
+  useEffect(() => {
+    if (!data || !user || user.role !== 'agent') return;
+    const needsUpload = data.properties.find(
+      (property) =>
+        property.feeStatus === 'paid' &&
+        property.status === 'pending_review' &&
+        property.verificationStatus === 'awaiting_documents',
+    );
+    if (needsUpload) {
+      navigate(`/agent/property/${encodeURIComponent(needsUpload.id)}/upload`, { replace: true });
+    }
+  }, [data, user, navigate]);
 
   if (authLoading) {
     return (
@@ -553,8 +586,10 @@ export function AgentDashboard() {
                   onChange={(event) => update('proofConfirmed', event.target.checked)}
                 />
                 <span>
-                  I sent my proof of ownership and proof of business to FASTFAST at{' '}
-                  {PROOF_CONTACTS.phones[0]}, {PROOF_CONTACTS.phones[1]} or {PROOF_CONTACTS.email}.
+                  I will upload true pictures, proof of ownership, my government ID and proof of
+                  real estate business after FASTFAST confirms the service fee. I sent payment
+                  proof to FASTFAST at {PROOF_CONTACTS.phones[0]}, {PROOF_CONTACTS.phones[1]} or{' '}
+                  {PROOF_CONTACTS.email}.
                 </span>
               </label>
               {errors.proofConfirmed && <small className="field-error">{errors.proofConfirmed}</small>}
@@ -563,8 +598,9 @@ export function AgentDashboard() {
                 {submitting ? 'Creating listing…' : 'Create listing'}
               </button>
               <p className="form-note">
-                After you create the listing, pay the {formatNaira(PROPERTY_FEE)} service fee. FASTFAST
-                checks your proof before the listing goes live.
+                After you create the listing, pay the {formatNaira(PROPERTY_FEE)} service fee. Once
+                FASTFAST confirms it, you will upload pictures and proof. FASTFAST checks every
+                document before the listing goes live.
               </p>
             </form>
           </section>

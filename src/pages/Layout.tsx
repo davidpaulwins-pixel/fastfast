@@ -189,6 +189,7 @@ export function Layout() {
             <Link to="/services">Book a service</Link>
             <Link to="/services?type=groceries">Send a rider for groceries</Link>
             <Link to="/real-estate">Houses and land for sale</Link>
+            <Link to="/verify-identity">Verify buyer identity</Link>
             <Link to="/register/agent">Advertise property</Link>
             <Link to="/send">Send a package</Link>
             <Link to="/partner">Partner pay</Link>

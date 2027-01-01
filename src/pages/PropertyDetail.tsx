@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Building2, Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { getProperty, type PropertyListing } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { formatDate, formatNaira, initials } from '../lib/format';
 import { propertyTypeLabel, whatsappLink } from '../lib/realEstate';
 
 export function PropertyDetail() {
+  const { user } = useAuth();
   const { propertyId } = useParams();
   const [property, setProperty] = useState<PropertyListing | null>(null);
+  const [photoIndex, setPhotoIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -68,6 +71,9 @@ export function PropertyDetail() {
     );
   }
 
+  const photos = property.photos || [];
+  const mainPhoto = photos[photoIndex]?.url || property.imageUrl;
+
   return (
     <div className="container page">
       <Link to="/real-estate" className="back-link">
@@ -77,12 +83,27 @@ export function PropertyDetail() {
       <div className="property-detail-grid">
         <div className="property-detail-main">
           <div className="property-detail-media">
-            {property.imageUrl ? (
-              <img src={property.imageUrl} alt={property.title} />
+            {mainPhoto ? (
+              <img src={mainPhoto} alt={property.title} />
             ) : (
               <span aria-hidden="true">{property.propertyType === 'land' ? '🌍' : '🏠'}</span>
             )}
           </div>
+          {photos.length > 1 && (
+            <div className="property-photo-row">
+              {photos.map((photo, index) => (
+                <button
+                  key={photo.id}
+                  type="button"
+                  className={`property-photo-thumb ${index === photoIndex ? 'active' : ''}`}
+                  onClick={() => setPhotoIndex(index)}
+                  aria-label={`Show picture ${index + 1}`}
+                >
+                  <img src={photo.url} alt={photo.fileName} />
+                </button>
+              ))}
+            </div>
+          )}
 
           <section className="track-card">
             <div className="dash-chip-row">
@@ -107,9 +128,9 @@ export function PropertyDetail() {
           <section className="proof-notice">
             <strong>Before you pay</strong>
             <p>
-              FASTFAST checked the agent&apos;s proof of ownership and proof of business before
-              publishing this listing. Still inspect the property and confirm all documents with the
-              agent before you pay any money.
+              FASTFAST checked the agent&apos;s pictures, proof of ownership, government ID and
+              proof of real estate business before publishing this listing. Still inspect the
+              property and confirm all documents with the agent before you pay any money.
             </p>
           </section>
         </div>
@@ -134,26 +155,54 @@ export function PropertyDetail() {
                   </div>
                 </div>
               </div>
-              <div className="property-contact-actions">
-                <a href={`tel:${property.agent.phone}`} className="btn btn-primary btn-block">
-                  <Phone size={16} aria-hidden="true" /> Call {property.agent.phone}
-                </a>
-                <a
-                  href={whatsappLink(property.agent.phone)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-ghost btn-block"
-                >
-                  WhatsApp the agent
-                </a>
-                <a href={`mailto:${property.agent.email}`} className="btn btn-ghost btn-block">
-                  <Mail size={16} aria-hidden="true" /> Email the agent
-                </a>
-              </div>
-              <p className="form-note">
-                <ShieldCheck size={14} aria-hidden="true" /> Call the agent to book an inspection.
-                Pay the agent directly after you confirm the property and papers.
-              </p>
+              {property.canContact && property.agent.phone && property.agent.email ? (
+                <>
+                  <div className="property-contact-actions">
+                    <a href={`tel:${property.agent.phone}`} className="btn btn-primary btn-block">
+                      <Phone size={16} aria-hidden="true" /> Call {property.agent.phone}
+                    </a>
+                    <a
+                      href={whatsappLink(property.agent.phone)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-ghost btn-block"
+                    >
+                      WhatsApp the agent
+                    </a>
+                    <a href={`mailto:${property.agent.email}`} className="btn btn-ghost btn-block">
+                      <Mail size={16} aria-hidden="true" /> Email the agent
+                    </a>
+                  </div>
+                  <p className="form-note">
+                    <ShieldCheck size={14} aria-hidden="true" /> Call the agent to book an
+                    inspection. Pay the agent directly after you confirm the property and papers.
+                  </p>
+                </>
+              ) : (
+                <div className="property-contact-actions">
+                  <div className="proof-notice">
+                    <strong>Buyer identity check required.</strong>
+                    <p>
+                      FASTFAST hides the agent&apos;s phone number and email until a buyer&apos;s
+                      identity is verified. This stops scammers.
+                    </p>
+                  </div>
+                  {user?.role === 'customer' ? (
+                    <Link to="/verify-identity" className="btn btn-primary btn-block">
+                      <ShieldCheck size={16} aria-hidden="true" /> Verify my identity
+                    </Link>
+                  ) : user ? (
+                    <p className="form-note">
+                      Only verified buyer accounts can contact agents. Log in with a buyer account
+                      and verify your identity.
+                    </p>
+                  ) : (
+                    <Link to="/login" className="btn btn-primary btn-block">
+                      Log in as a buyer
+                    </Link>
+                  )}
+                </div>
+              )}
             </section>
           )}
 

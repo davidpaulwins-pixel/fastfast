@@ -54,8 +54,8 @@ export function RealEstate() {
         </span>
         <h1>Houses and land for sale.</h1>
         <p>
-          Browse homes and land from agents on FASTFAST. Call the agent to inspect and buy. The
-          price is set by the agent.
+          Browse homes and land from agents on FASTFAST. Create a buyer account and verify your
+          identity to contact the agent. The price is set by the agent.
         </p>
       </div>
 
@@ -104,8 +104,9 @@ export function RealEstate() {
       <div className="proof-notice property-notice">
         <strong>FASTFAST checks every listing.</strong>
         <p>
-          Each agent sends proof of ownership and proof of business to FASTFAST before a listing
-          goes live. Always inspect the property and confirm the documents before you pay.
+          Each agent uploads pictures, proof of ownership, government ID and proof of real estate
+          business. FASTFAST checks every file before a listing goes live. Buyers must verify their
+          identity before they can contact an agent.
         </p>
       </div>
 
@@ -140,8 +141,12 @@ export function RealEstate() {
           {properties.map((property) => (
             <Link to={`/property/${encodeURIComponent(property.id)}`} className="property-card" key={property.id}>
               <div className="property-media">
-                {property.imageUrl ? (
-                  <img src={property.imageUrl} alt={property.title} loading="lazy" />
+                {property.photos?.[0]?.url || property.imageUrl ? (
+                  <img
+                    src={property.photos?.[0]?.url || property.imageUrl || ''}
+                    alt={property.title}
+                    loading="lazy"
+                  />
                 ) : (
                   <span aria-hidden="true">{property.propertyType === 'land' ? '🌍' : '🏠'}</span>
                 )}
@@ -168,9 +173,10 @@ export function RealEstate() {
           <span className="eyebrow">For real estate agents</span>
           <h2>Advertise your house or land for ₦{PROPERTY_FEE.toLocaleString('en-NG')}.</h2>
           <p>
-            Pay a ₦150,000 service fee per listing. FASTFAST also takes a 1% success fee when the
-            property sells. Send proof of ownership and proof of business to{' '}
-            {PROOF_CONTACTS.phones[0]}, {PROOF_CONTACTS.phones[1]} or {PROOF_CONTACTS.email}.
+            Pay a ₦150,000 service fee per listing. Then upload pictures, proof of ownership, your
+            government ID and proof of your real estate business for FASTFAST review. FASTFAST also
+            takes a 1% success fee when the property sells. Questions? Call{' '}
+            {PROOF_CONTACTS.phones[0]}, {PROOF_CONTACTS.phones[1]} or email {PROOF_CONTACTS.email}.
           </p>
         </div>
         <div className="real-estate-cta-actions">

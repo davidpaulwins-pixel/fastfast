@@ -237,6 +237,8 @@ db.exec(`
     image_url TEXT,
     proof_note TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending_payment' CHECK (status IN ('pending_payment', 'pending_review', 'active', 'rejected', 'sold')),
+    verification_status TEXT NOT NULL DEFAULT 'awaiting_documents' CHECK (verification_status IN ('awaiting_documents', 'submitted', 'verified', 'rejected')),
+    documents_submitted_at TEXT,
     fee_amount INTEGER NOT NULL DEFAULT 150000,
     fee_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (fee_status IN ('unpaid', 'paid')),
     paystack_reference TEXT UNIQUE,
@@ -255,8 +257,41 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_service_requests_lookup ON service_requests(service_type, city_id, status);
   CREATE INDEX IF NOT EXISTS idx_service_requests_customer ON service_requests(customer_user_id);
   CREATE INDEX IF NOT EXISTS idx_service_requests_provider ON service_requests(provider_user_id);
+  CREATE TABLE IF NOT EXISTS property_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    property_id TEXT NOT NULL REFERENCES property_listings(id) ON DELETE CASCADE,
+    uploaded_by INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL CHECK (kind IN ('property_photo', 'ownership_proof', 'agent_id', 'agent_business_proof')),
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    data_base64 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS buyer_verifications (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'rejected')),
+    full_legal_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    id_type TEXT NOT NULL CHECK (id_type IN ('nin', 'passport', 'drivers_license', 'voter_card')),
+    id_number TEXT NOT NULL,
+    address TEXT NOT NULL,
+    next_of_kin_name TEXT NOT NULL,
+    next_of_kin_phone TEXT NOT NULL,
+    document_file_name TEXT NOT NULL,
+    document_mime_type TEXT NOT NULL,
+    document_size_bytes INTEGER NOT NULL,
+    document_base64 TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    review_note TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_property_listings_status ON property_listings(status);
   CREATE INDEX IF NOT EXISTS idx_property_listings_agent ON property_listings(agent_user_id);
+  CREATE INDEX IF NOT EXISTS idx_property_documents_property ON property_documents(property_id);
 `);
 
 /* Existing databases need the OTP flag column added once. */
@@ -301,6 +336,17 @@ const orderColumns = db.prepare('PRAGMA table_info(orders)').all();
 if (!orderColumns.some((column) => column.name === 'customer_user_id')) {
   db.exec('ALTER TABLE orders ADD COLUMN customer_user_id INTEGER REFERENCES users(id);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_user_id);');
+}
+
+/* Existing databases need the real estate verification columns added once. */
+const propertyColumns = db.prepare('PRAGMA table_info(property_listings)').all();
+if (!propertyColumns.some((column) => column.name === 'verification_status')) {
+  db.exec(
+    "ALTER TABLE property_listings ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'awaiting_documents';",
+  );
+}
+if (!propertyColumns.some((column) => column.name === 'documents_submitted_at')) {
+  db.exec('ALTER TABLE property_listings ADD COLUMN documents_submitted_at TEXT;');
 }
 
 const now = () => new Date().toISOString();
@@ -1196,7 +1242,63 @@ function markPropertyFeePaid(propertyId, reference) {
   return getPropertyRow(propertyId);
 }
 
-function propertyPublicView(row) {
+const PROPERTY_DOCUMENT_KINDS = ['property_photo', 'ownership_proof', 'agent_id', 'agent_business_proof'];
+const REQUIRED_PROPERTY_DOCUMENTS = [
+  { kind: 'property_photo', label: 'at least one picture of the property' },
+  { kind: 'ownership_proof', label: 'proof of ownership, such as C of O, survey plan or deed' },
+  { kind: 'agent_id', label: 'a government ID for the agent' },
+  { kind: 'agent_business_proof', label: 'proof of your real estate business, such as CAC or agency licence' },
+];
+const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+const DOCUMENT_MIMES = [...IMAGE_MIMES, 'application/pdf'];
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
+function cleanUploadedFile(file, allowedMimes, label = 'File') {
+  if (!file || typeof file !== 'object') {
+    throw new HttpError(400, `Choose a ${label.toLowerCase()} to upload.`);
+  }
+  const mimeType = String(file.mimeType || '').toLowerCase();
+  if (!allowedMimes.includes(mimeType)) {
+    throw new HttpError(400, `${label} must be a JPG, PNG, WEBP or PDF file.`);
+  }
+  let raw = String(file.dataBase64 || '');
+  const comma = raw.indexOf(',');
+  if (raw.startsWith('data:') && comma !== -1) raw = raw.slice(comma + 1);
+  raw = raw.replace(/\s+/g, '');
+  if (!raw || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    throw new HttpError(400, `${label} is not a valid file.`);
+  }
+  const sizeBytes = Buffer.byteLength(raw, 'base64');
+  if (!sizeBytes) throw new HttpError(400, `${label} is empty.`);
+  if (sizeBytes > MAX_UPLOAD_BYTES) {
+    throw new HttpError(400, `${label} is too large. Each file must be 2 MB or less.`);
+  }
+  const fileName = cleanText(file.fileName, { field: 'File name', min: 1, max: 180 });
+  return { fileName, mimeType, sizeBytes, dataBase64: raw };
+}
+
+function safeDownloadName(name) {
+  return String(name || 'file').replace(/[^A-Za-z0-9._ -]/g, '_').slice(0, 120) || 'file';
+}
+
+function propertyDocuments(propertyId) {
+  return db
+    .prepare(
+      `SELECT id, kind, file_name, mime_type, size_bytes, created_at
+       FROM property_documents WHERE property_id = ? ORDER BY id ASC`,
+    )
+    .all(propertyId)
+    .map((doc) => ({
+      id: doc.id,
+      kind: doc.kind,
+      fileName: doc.file_name,
+      mimeType: doc.mime_type,
+      sizeBytes: doc.size_bytes,
+      createdAt: doc.created_at,
+    }));
+}
+
+function propertyPublicView(row, includeContact = false) {
   const agent = db
     .prepare(
       `SELECT u.full_name, u.phone, u.email, ap.agency_name, ap.area AS agency_area
@@ -1220,12 +1322,23 @@ function propertyPublicView(row) {
     createdAt: row.created_at,
     publishedAt: row.published_at,
     soldAt: row.sold_at,
+    photos: db
+      .prepare(
+        "SELECT id, file_name FROM property_documents WHERE property_id = ? AND kind = 'property_photo' ORDER BY id ASC",
+      )
+      .all(row.id)
+      .map((doc) => ({
+        id: doc.id,
+        fileName: doc.file_name,
+        url: `/api/properties/${encodeURIComponent(row.id)}/photos/${doc.id}`,
+      })),
+    canContact: includeContact,
     agent: agent
       ? {
           name: agent.full_name,
           agencyName: agent.agency_name,
-          phone: agent.phone,
-          email: agent.email,
+          phone: includeContact ? agent.phone : null,
+          email: includeContact ? agent.email : null,
           area: agent.agency_area,
         }
       : null,
@@ -1234,13 +1347,16 @@ function propertyPublicView(row) {
 
 function propertyAgentView(row) {
   return {
-    ...propertyPublicView(row),
+    ...propertyPublicView(row, true),
     proofNote: row.proof_note,
     feeAmount: row.fee_amount,
     feeStatus: row.fee_status,
     paidAt: row.paid_at,
     reviewedAt: row.reviewed_at,
     reviewNote: row.review_note,
+    verificationStatus: row.verification_status || 'awaiting_documents',
+    documentsSubmittedAt: row.documents_submitted_at || null,
+    documents: propertyDocuments(row.id),
     updatedAt: row.updated_at,
     salePrice: row.sale_price,
     successFee: row.success_fee,
@@ -1251,6 +1367,51 @@ function propertyAgentView(row) {
 function propertyAdminView(row) {
   return {
     ...propertyAgentView(row),
+    documents: propertyDocuments(row.id).map((doc) => ({
+      ...doc,
+      fileUrl: `/api/admin/property-documents/${doc.id}/file`,
+    })),
+  };
+}
+
+function getBuyerVerification(userId) {
+  return db.prepare('SELECT * FROM buyer_verifications WHERE user_id = ?').get(userId);
+}
+
+function isVerifiedBuyer(userId) {
+  return getBuyerVerification(userId)?.status === 'verified';
+}
+
+function buyerVerificationSummary(row) {
+  if (!row) return null;
+  return {
+    status: row.status,
+    fullLegalName: row.full_legal_name,
+    phone: row.phone,
+    idType: row.id_type,
+    idNumber: row.id_number,
+    address: row.address,
+    nextOfKinName: row.next_of_kin_name,
+    nextOfKinPhone: row.next_of_kin_phone,
+    documentFileName: row.document_file_name,
+    documentMimeType: row.document_mime_type,
+    documentSizeBytes: row.document_size_bytes,
+    submittedAt: row.submitted_at,
+    reviewedAt: row.reviewed_at,
+    reviewNote: row.review_note,
+    updatedAt: row.updated_at,
+  };
+}
+
+function buyerVerificationAdminView(row) {
+  const user = db.prepare('SELECT full_name, email, phone FROM users WHERE id = ?').get(row.user_id);
+  return {
+    ...buyerVerificationSummary(row),
+    userId: row.user_id,
+    accountName: user?.full_name || '',
+    accountEmail: user?.email || '',
+    accountPhone: user?.phone || '',
+    hasDocument: Boolean(row.document_base64),
   };
 }
 
@@ -1481,7 +1642,7 @@ app.post(
   },
 );
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 app.use((req, _res, next) => {
   req.user = getSessionUser(req);
@@ -2628,6 +2789,82 @@ app.post(
   }),
 );
 
+/* ------------------------- Buyer identity verification ---------------------- */
+
+app.get('/api/customer/verification', requireRole('customer'), (req, res) => {
+  res.json({
+    verification: buyerVerificationSummary(getBuyerVerification(req.user.id)),
+    propertyContactRequired: true,
+  });
+});
+
+app.post(
+  '/api/customer/verification',
+  requireRole('customer'),
+  asyncRoute(async (req, res) => {
+    const existing = getBuyerVerification(req.user.id);
+    if (existing?.status === 'verified') {
+      throw new HttpError(409, 'Your identity is already verified.');
+    }
+    if (existing?.status === 'pending') {
+      throw new HttpError(409, 'Your identity check is already waiting for FASTFAST review.');
+    }
+    const fullLegalName = cleanText(req.body?.fullLegalName, {
+      field: 'Full legal name',
+      min: 3,
+      max: 120,
+    });
+    const phone = cleanNigerianPhone(req.body?.phone);
+    const idType = String(req.body?.idType ?? '');
+    if (!['nin', 'passport', 'drivers_license', 'voter_card'].includes(idType)) {
+      throw new HttpError(400, 'Choose your ID type.');
+    }
+    const idNumber = cleanText(req.body?.idNumber, { field: 'ID number', min: 4, max: 40 });
+    const address = cleanText(req.body?.address, { field: 'House address', min: 5, max: 250 });
+    const nextOfKinName = cleanText(req.body?.nextOfKinName, {
+      field: 'Next of kin name',
+      min: 2,
+      max: 120,
+    });
+    const nextOfKinPhone = cleanNigerianPhone(req.body?.nextOfKinPhone);
+    const file = cleanUploadedFile(req.body, DOCUMENT_MIMES, 'ID document');
+    const stamp = now();
+    db.prepare(
+      `INSERT INTO buyer_verifications
+        (user_id, status, full_legal_name, phone, id_type, id_number, address,
+         next_of_kin_name, next_of_kin_phone, document_file_name, document_mime_type,
+         document_size_bytes, document_base64, submitted_at, reviewed_at, review_note, updated_at)
+       VALUES (?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         status = 'pending', full_legal_name = excluded.full_legal_name, phone = excluded.phone,
+         id_type = excluded.id_type, id_number = excluded.id_number, address = excluded.address,
+         next_of_kin_name = excluded.next_of_kin_name, next_of_kin_phone = excluded.next_of_kin_phone,
+         document_file_name = excluded.document_file_name, document_mime_type = excluded.document_mime_type,
+         document_size_bytes = excluded.document_size_bytes, document_base64 = excluded.document_base64,
+         submitted_at = excluded.submitted_at, reviewed_at = NULL, review_note = NULL,
+         updated_at = excluded.updated_at`,
+    ).run(
+      req.user.id,
+      fullLegalName,
+      phone,
+      idType,
+      idNumber,
+      address,
+      nextOfKinName,
+      nextOfKinPhone,
+      file.fileName,
+      file.mimeType,
+      file.sizeBytes,
+      file.dataBase64,
+      stamp,
+      stamp,
+    );
+    res.status(201).json({
+      verification: buyerVerificationSummary(getBuyerVerification(req.user.id)),
+    });
+  }),
+);
+
 /* ------------------------------ Real estate API ----------------------------- */
 
 app.get('/api/properties', (req, res) => {
@@ -2663,7 +2900,34 @@ app.get('/api/properties/:id', (req, res) => {
   if (!row || row.status !== 'active') {
     throw new HttpError(404, 'Property not found or no longer listed.');
   }
-  res.json({ property: propertyPublicView(row) });
+  const viewer = req.user;
+  const canContact = Boolean(
+    viewer &&
+      (viewer.role === 'admin' ||
+        (viewer.role === 'agent' && row.agent_user_id === viewer.id) ||
+        (viewer.role === 'customer' && isVerifiedBuyer(viewer.id))),
+  );
+  res.json({ property: propertyPublicView(row, canContact) });
+});
+
+app.get('/api/properties/:id/photos/:docId', (req, res) => {
+  const row = getPropertyRow(req.params.id);
+  const doc = db
+    .prepare("SELECT * FROM property_documents WHERE id = ? AND property_id = ? AND kind = 'property_photo'")
+    .get(Number(req.params.docId), req.params.id);
+  if (!row || !doc) throw new HttpError(404, 'Photo not found.');
+  const viewer = req.user;
+  const allowed =
+    row.status === 'active' ||
+    Boolean(
+      viewer &&
+        (viewer.role === 'admin' || (viewer.role === 'agent' && row.agent_user_id === viewer.id)),
+    );
+  if (!allowed) throw new HttpError(404, 'Photo not found.');
+  res.type(doc.mime_type);
+  res.set('Cache-Control', 'private, max-age=300');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(doc.file_name)}"`);
+  res.send(Buffer.from(doc.data_base64, 'base64'));
 });
 
 app.get(
@@ -2761,6 +3025,107 @@ app.post(
     } catch (error) {
       throw new HttpError(502, error.message || 'Could not start Paystack payment. Please try again.');
     }
+  }),
+);
+
+app.post(
+  '/api/agent/properties/:id/documents',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row || row.agent_user_id !== req.user.id) throw new HttpError(404, 'Property not found.');
+    if (row.fee_status !== 'paid') {
+      throw new HttpError(409, 'Pay and confirm the ₦150,000 service fee before you upload pictures and proof.');
+    }
+    if (row.status !== 'pending_review') {
+      throw new HttpError(409, 'Uploads are only open while this listing is waiting for review.');
+    }
+    if (['submitted', 'verified'].includes(row.verification_status)) {
+      throw new HttpError(409, 'Your documents are already submitted for review.');
+    }
+    const kind = String(req.body?.kind ?? '');
+    if (!PROPERTY_DOCUMENT_KINDS.includes(kind)) {
+      throw new HttpError(400, 'Choose a valid document type.');
+    }
+    const isPhoto = kind === 'property_photo';
+    const file = cleanUploadedFile(
+      req.body,
+      isPhoto ? IMAGE_MIMES : DOCUMENT_MIMES,
+      isPhoto ? 'Property picture' : 'Document',
+    );
+    const current = propertyDocuments(row.id);
+    const maxPerKind = isPhoto ? 6 : kind === 'ownership_proof' ? 4 : 2;
+    if (current.filter((doc) => doc.kind === kind).length >= maxPerKind) {
+      throw new HttpError(400, `You can upload up to ${maxPerKind} files for this section.`);
+    }
+    if (current.length >= 14) {
+      throw new HttpError(400, 'You have reached the upload limit for this listing.');
+    }
+    db.prepare(
+      `INSERT INTO property_documents
+        (property_id, uploaded_by, kind, file_name, mime_type, size_bytes, data_base64, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      row.id,
+      req.user.id,
+      kind,
+      file.fileName,
+      file.mimeType,
+      file.sizeBytes,
+      file.dataBase64,
+      now(),
+    );
+    res.status(201).json({ property: propertyAgentView(getPropertyRow(row.id)) });
+  }),
+);
+
+app.delete(
+  '/api/agent/properties/:id/documents/:docId',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row || row.agent_user_id !== req.user.id) throw new HttpError(404, 'Property not found.');
+    if (row.status !== 'pending_review' || ['submitted', 'verified'].includes(row.verification_status)) {
+      throw new HttpError(409, 'You cannot change documents after they are submitted for review.');
+    }
+    const doc = db
+      .prepare('SELECT id FROM property_documents WHERE id = ? AND property_id = ?')
+      .get(Number(req.params.docId), row.id);
+    if (!doc) throw new HttpError(404, 'File not found.');
+    db.prepare('DELETE FROM property_documents WHERE id = ?').run(doc.id);
+    res.json({ property: propertyAgentView(getPropertyRow(row.id)) });
+  }),
+);
+
+app.post(
+  '/api/agent/properties/:id/submit-documents',
+  requireRole('agent'),
+  asyncRoute(async (req, res) => {
+    const row = getPropertyRow(req.params.id);
+    if (!row || row.agent_user_id !== req.user.id) throw new HttpError(404, 'Property not found.');
+    if (row.fee_status !== 'paid') {
+      throw new HttpError(409, 'Pay and confirm the ₦150,000 service fee before you submit proof.');
+    }
+    if (row.status !== 'pending_review') {
+      throw new HttpError(409, 'This listing cannot take documents now.');
+    }
+    if (['submitted', 'verified'].includes(row.verification_status)) {
+      throw new HttpError(409, 'Your documents are already submitted for review.');
+    }
+    const current = propertyDocuments(row.id);
+    const missing = REQUIRED_PROPERTY_DOCUMENTS.filter(
+      (required) => !current.some((doc) => doc.kind === required.kind),
+    ).map((required) => required.label);
+    if (missing.length > 0) {
+      throw new HttpError(400, `Upload ${missing.join('; ')} before you submit for review.`);
+    }
+    const stamp = now();
+    db.prepare(
+      `UPDATE property_listings
+       SET verification_status = 'submitted', documents_submitted_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(stamp, stamp, row.id);
+    res.json({ property: propertyAgentView(getPropertyRow(row.id)) });
   }),
 );
 
@@ -2913,6 +3278,10 @@ app.get(
       .prepare('SELECT * FROM property_listings ORDER BY created_at DESC LIMIT 200')
       .all()
       .map(propertyAdminView);
+    const buyerVerifications = db
+      .prepare('SELECT * FROM buyer_verifications ORDER BY submitted_at DESC LIMIT 200')
+      .all()
+      .map(buyerVerificationAdminView);
     res.json({
       stats: {
         orders: orderRows.length,
@@ -2938,6 +3307,7 @@ app.get(
       pendingVendors: pendingVendors(),
       riders,
       properties,
+      buyerVerifications,
       recentOrders,
       ledger: adminLedgerEntries(),
       paystackConfigured: paystackConfigured(),
@@ -2979,6 +3349,68 @@ app.post(
   }),
 );
 
+app.get('/api/admin/property-documents/:docId/file', adminOnly, (req, res) => {
+  const doc = db
+    .prepare('SELECT * FROM property_documents WHERE id = ?')
+    .get(Number(req.params.docId));
+  if (!doc) throw new HttpError(404, 'Document not found.');
+  res.type(doc.mime_type);
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(doc.file_name)}"`);
+  res.send(Buffer.from(doc.data_base64, 'base64'));
+});
+
+app.get('/api/admin/buyer-verifications/:userId/document', adminOnly, (req, res) => {
+  const row = getBuyerVerification(Number(req.params.userId));
+  if (!row || !row.document_base64) throw new HttpError(404, 'ID document not found.');
+  res.type(row.document_mime_type);
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Content-Disposition', `inline; filename="${safeDownloadName(row.document_file_name)}"`);
+  res.send(Buffer.from(row.document_base64, 'base64'));
+});
+
+app.post(
+  '/api/admin/buyer-verifications/:userId/verify',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.userId);
+    const row = getBuyerVerification(userId);
+    if (!row) throw new HttpError(404, 'Buyer verification not found.');
+    if (row.status !== 'verified') {
+      const stamp = now();
+      db.prepare(
+        `UPDATE buyer_verifications
+         SET status = 'verified', reviewed_at = ?, review_note = NULL, updated_at = ?
+         WHERE user_id = ?`,
+      ).run(stamp, stamp, userId);
+    }
+    res.json({ verification: buyerVerificationAdminView(getBuyerVerification(userId)) });
+  }),
+);
+
+app.post(
+  '/api/admin/buyer-verifications/:userId/reject',
+  adminOnly,
+  asyncRoute(async (req, res) => {
+    const userId = Number(req.params.userId);
+    const row = getBuyerVerification(userId);
+    if (!row) throw new HttpError(404, 'Buyer verification not found.');
+    if (row.status === 'verified') {
+      throw new HttpError(409, 'This buyer is already verified.');
+    }
+    const note =
+      cleanText(req.body?.note, { field: 'Reason', min: 1, max: 500, optional: true }) ||
+      'Rejected by FASTFAST. Upload a clear ID document and correct details.';
+    const stamp = now();
+    db.prepare(
+      `UPDATE buyer_verifications
+       SET status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ?
+       WHERE user_id = ?`,
+    ).run(stamp, note, stamp, userId);
+    res.json({ verification: buyerVerificationAdminView(getBuyerVerification(userId)) });
+  }),
+);
+
 app.post(
   '/api/admin/properties/:id/confirm-fee',
   adminOnly,
@@ -3000,11 +3432,17 @@ app.post(
       throw new HttpError(409, 'Confirm the ₦150,000 service fee before you publish this listing.');
     }
     if (row.status === 'sold') throw new HttpError(409, 'This property is already sold.');
+    if (!['submitted', 'verified'].includes(row.verification_status)) {
+      throw new HttpError(
+        409,
+        'Wait for the agent to upload and submit pictures, proof of ownership, agent ID and proof of business before you publish this listing.',
+      );
+    }
     const stamp = now();
     db.prepare(
       `UPDATE property_listings
-       SET status = 'active', reviewed_at = ?, published_at = COALESCE(published_at, ?),
-           review_note = NULL, updated_at = ?
+       SET status = 'active', verification_status = 'verified', reviewed_at = ?,
+           published_at = COALESCE(published_at, ?), review_note = NULL, updated_at = ?
        WHERE id = ?`,
     ).run(stamp, stamp, stamp, row.id);
     res.json({ property: propertyAdminView(getPropertyRow(row.id)) });
@@ -3024,7 +3462,8 @@ app.post(
     const stamp = now();
     db.prepare(
       `UPDATE property_listings
-       SET status = 'rejected', reviewed_at = ?, review_note = ?, updated_at = ?
+       SET status = 'rejected', verification_status = 'rejected', reviewed_at = ?,
+           review_note = ?, updated_at = ?
        WHERE id = ?`,
     ).run(stamp, reason, stamp, row.id);
     res.json({ property: propertyAdminView(getPropertyRow(row.id)) });

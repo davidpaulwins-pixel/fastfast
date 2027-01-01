@@ -18,6 +18,8 @@ import { RegisterAgent } from './pages/RegisterAgent';
 import { RealEstate } from './pages/RealEstate';
 import { PropertyDetail } from './pages/PropertyDetail';
 import { AgentDashboard } from './pages/AgentDashboard';
+import { AgentPropertyUpload } from './pages/AgentPropertyUpload';
+import { VerifyIdentity } from './pages/VerifyIdentity';
 import { Services } from './pages/Services';
 import { RequestTracking } from './pages/RequestTracking';
 import { ProviderDashboard } from './pages/ProviderDashboard';
@@ -52,6 +54,8 @@ export default function App() {
         <Route path="/rider" element={<RiderDashboard />} />
         <Route path="/provider" element={<ProviderDashboard />} />
         <Route path="/agent" element={<AgentDashboard />} />
+        <Route path="/agent/property/:propertyId/upload" element={<AgentPropertyUpload />} />
+        <Route path="/verify-identity" element={<VerifyIdentity />} />
         <Route path="/admin" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
