@@ -129,7 +129,7 @@ export function RegisterAgent() {
                   name="fullName"
                   value={form.fullName}
                   onChange={(event) => update('fullName', event.target.value)}
-                  placeholder="e.g. David Paul"
+                  placeholder="e.g. Chinedu Okafor"
                   autoComplete="name"
                 />
                 {errors.fullName && <small className="field-error">{errors.fullName}</small>}
