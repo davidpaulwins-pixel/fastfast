@@ -1755,6 +1755,26 @@ app.get(
     });
 
     const onlinePaid = orderRows.filter((order) => order.payment_status === 'paid');
+    const riders = db
+      .prepare(
+        `SELECT u.id, u.full_name, u.email, u.phone, u.status, u.created_at,
+                rp.city_id, rp.bike_number
+         FROM users u
+         LEFT JOIN rider_profiles rp ON rp.user_id = u.id
+         WHERE u.role = 'rider'
+         ORDER BY u.created_at DESC`,
+      )
+      .all()
+      .map((row) => ({
+        id: row.id,
+        fullName: row.full_name,
+        email: row.email,
+        phone: row.phone,
+        status: row.status,
+        cityId: row.city_id,
+        bikeNumber: row.bike_number,
+        createdAt: row.created_at,
+      }));
     res.json({
       stats: {
         orders: orderRows.length,
@@ -1778,6 +1798,7 @@ app.get(
         platform: sumStatus('platform'),
       },
       pendingVendors: pendingVendors(),
+      riders,
       recentOrders,
       ledger: adminLedgerEntries(),
       paystackConfigured: paystackConfigured(),

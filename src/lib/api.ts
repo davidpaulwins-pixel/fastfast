@@ -254,6 +254,17 @@ export interface LedgerSummary {
   platform: number;
 }
 
+export interface AdminRider {
+  id: number;
+  fullName: string;
+  email: string;
+  phone: string;
+  status: string;
+  cityId: string | null;
+  bikeNumber: string | null;
+  createdAt: string;
+}
+
 export interface AdminOverview {
   stats: {
     orders: number;
@@ -266,6 +277,7 @@ export interface AdminOverview {
   };
   ledgerSummary: LedgerSummary;
   pendingVendors: PendingVendor[];
+  riders: AdminRider[];
   recentOrders: AdminOrderRow[];
   ledger: AdminLedgerEntry[];
   paystackConfigured: boolean;

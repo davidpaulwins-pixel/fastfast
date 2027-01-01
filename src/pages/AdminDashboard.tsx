@@ -382,6 +382,52 @@ export function AdminDashboard() {
           <section className="dash-section">
             <div className="section-head small-head">
               <div>
+                <span className="eyebrow">Riders</span>
+                <h2>All rider accounts</h2>
+              </div>
+              <span className="dash-count">{overview.riders.length} rider(s)</span>
+            </div>
+            {overview.riders.length === 0 ? (
+              <div className="dash-empty">
+                <h3>No rider accounts yet.</h3>
+                <p>New rider sign-ups appear here.</p>
+              </div>
+            ) : (
+              <div className="vendor-orders">
+                {overview.riders.map((rider) => (
+                  <article className="dash-card" key={rider.id}>
+                    <div className="dash-card-head">
+                      <div>
+                        <span className="order-id">{rider.fullName}</span>
+                        <span className="order-date">
+                          Joined {formatDate(rider.createdAt)}
+                        </span>
+                      </div>
+                      <span
+                        className={`status-pill ${
+                          rider.status === 'active' ? 'status-done' : 'status-pending'
+                        }`}
+                      >
+                        {rider.status === 'active' ? 'Active' : rider.status}
+                      </span>
+                    </div>
+                    <div className="dash-card-body">
+                      <div className="dash-meta">
+                        <span>Email: {rider.email}</span>
+                        <span>Phone: {rider.phone}</span>
+                        {rider.cityId && <span>City: {getCity(rider.cityId).name}</span>}
+                        {rider.bikeNumber && <span>Bike: {rider.bikeNumber}</span>}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dash-section">
+            <div className="section-head small-head">
+              <div>
                 <span className="eyebrow">Money out</span>
                 <h2>Paystack payouts</h2>
               </div>
